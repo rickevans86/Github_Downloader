@@ -1,50 +1,42 @@
 # GitHub Downloader
 
-Windows Electron application that creates timestamped ZIP archives of GitHub repositories, Git history, published releases and release assets.
+GitHub Downloader archives GitHub repositories into timestamped ZIPs on Windows. Each backup contains the default-branch working files, a bare Git mirror, and the releases and assets visible to the download credentials.
 
-## Features
+## Install on Windows
 
-- Enter a GitHub repository URL or `owner/repo`.
-- Enter a GitHub personal access token for private repositories; optionally save it encrypted using Windows safeStorage.
-- Automatically remember successfully archived repositories.
-- Select multiple previous repositories with checkboxes and archive them again.
-- Choose and remember the destination folder.
-- Clone the default branch and create a Git mirror containing all Git refs.
-- Download release metadata and attached assets.
-- Create ZIPs named `owner_repo(YYYYMMDD-HHMM).zip` using local Windows time.
+1. Install [Git for Windows](https://gitforwindows.org/) and verify that `git --version` works in a new PowerShell window.
+2. Open a successful **Build Windows Electron App** run in [GitHub Actions](https://github.com/rickevans86/Github_Downloader/actions/workflows/build-windows.yml). Sign in to GitHub with access to the repository.
+3. Download the **Github-Downloader-Windows** artifact and extract it. Run the **Setup** executable to install the app or run the **Portable** executable directly. Both are unsigned x64 Windows builds. Node.js is required only for development.
 
-## Requirements
+The artifact becomes available after a successful run on a self-hosted Windows x64 runner and is retained for 30 days.
 
-Windows 10/11, Node.js/npm, and Git for Windows available on PATH.
+## Back up repositories
 
-## Run
+1. Enter a GitHub repository URL or `owner/repo`. Select up to 100 repositories per batch using the previous-repositories checkboxes.
+2. For a private repository, enter a token with read access. A fine-grained token needs access to the repository and **Contents: Read** permission. Public repositories work with the field blank and **Use saved token** unchecked.
+3. To keep a token for future runs, click **Save token securely**. Windows protects it with Electron safeStorage. **Clear saved token** deletes it from the app's preferences.
+4. Select a local NTFS destination folder and click **Create selected ZIP archives**. The app archives repositories in sequence. **Cancel** stops the current archive and skips the rest of the batch. **Open folder** opens the destination after a ZIP is saved.
+
+Archives use GitHub's repository spelling and local time, such as `rickevans86_Github_Downloader(20261124-1430).zip`. If that filename already exists, keep the existing archive and retry in a different minute or choose another folder. The destination must support hard links so a completed ZIP can be published without overwriting an existing file. Large backups need space for staging in the system temporary directory and for the ZIP in the destination.
+
+## Archive contents
+
+- `source/` contains the default branch's working files. Symbolic links are represented as files containing their targets for Windows compatibility. Repositories with paths that Git for Windows cannot check out can fail to archive.
+- `git-mirror.git/` is a bare Git mirror with the refs advertised by GitHub, including branches, tags, and their reachable history. Use `git clone path/to/git-mirror.git` after extracting the archive to create a working copy.
+- `releases/` contains release and asset metadata and downloaded binary assets. An empty release index indicates that GitHub returned no releases. The archive includes assets attached to releases through the GitHub Releases API.
+- `repository.json` and `ARCHIVE_INFO.txt` describe the repository and archive.
+
+The ZIP is unencrypted. Git LFS content, submodule repositories, wikis, Actions artifacts, Packages, issues, pull request discussion, and attachments linked from Markdown are outside the backup. Git LFS pointer files and submodule references remain in the Git mirror. Deleted releases and refs unavailable to the authenticated user are outside the archive.
+
+## Develop and build
+
+Use Node.js 22 and Git. Run the following from a Windows checkout.
 
 ```powershell
-npm install
+npm ci
+npm test
 npm start
-```
-
-## Build Windows installer and portable executable
-
-```powershell
-npm install
 npm run build:win
 ```
 
-Build output goes into `dist/`. The Windows build has not been tested here.
-
-## Usage
-
-Paste a GitHub repository URL, enter a read-only token if needed for a private repository, choose the output folder and click **Create selected ZIP archives**. Select previously downloaded repositories with checkboxes to archive them again.
-
-## ZIP contents
-
-- `source/`: default branch working tree and Git checkout
-- `git-mirror.git/`: Git refs and history
-- `releases/`: published release metadata and attached downloadable assets
-- `repository.json`: repository metadata
-- `ARCHIVE_INFO.txt`: archive summary
-
-**Limitations:** Git LFS objects, submodule contents, GitHub Actions artifacts, GitHub Packages, wikis, and deleted releases are not automatically included. Archives are not encrypted. Files with the same minute-based name are not overwritten.
-
-Never commit personal access tokens to GitHub.
+The build produces an NSIS installer and a portable executable in `dist/`. The GitHub workflow runs the same tests before packaging and checks for both executables before uploading the artifact.

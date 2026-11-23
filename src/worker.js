@@ -6,124 +6,202 @@ const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
 const { Readable } = require('node:stream');
-const archiver = require('archiver');
+const { ZipArchive } = require('archiver');
 function parseRepo(raw) {
-  const text = String(raw || '').trim();
-  const match = text.match(/^(?:https:\/\/github\.com\/|git@github\.com:)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i);
-  if (!match || match[1] === '.' || match[2] === '.') throw new Error('Enter a GitHub URL such as https://github.com/owner/repo');
-  return { owner: match[1], repo: match[2] };
+  const match = typeof raw === 'string' && raw.trim().match(
+    /^(?:https:\/\/github\.com\/|git@github\.com:)?([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)\/([a-z0-9_.-]{1,104})\/?$/i
+  );
+  const repo = match && match[2].replace(/\.git$/i, '');
+  if (!repo || repo === '.' || repo === '..' || repo.length > 100) {
+    throw new Error('Enter a GitHub URL such as https://github.com/owner/repo.');
+  }
+  return { owner: match[1], repo };
 }
 function stamp(d) {
   const pad = (v) => String(v).padStart(2, '0');
   return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
 }
-function cleanFilename(s) { return s.replace(/[^a-zA-Z0-9_.-]/g, '_').toLowerCase(); }
-function git(args, cwd, token, report) {
+function git(args, cwd, token, report, signal) {
   return new Promise((resolve, reject) => {
-    const safeEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' };
-    if (token) {
-      safeEnv.GIT_CONFIG_COUNT = '1';
-      safeEnv.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader';
-      safeEnv.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never',
+      GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, GIT_LFS_SKIP_SMUDGE: '1' };
+    for (const key of Object.keys(env)) {
+      if (/^GIT_(?:TRACE|CONFIG|DIR$|WORK_TREE$|INDEX_FILE$|OBJECT_DIRECTORY$|ALTERNATE_OBJECT_DIRECTORIES$|EXEC_PATH$)/i.test(key) && !['GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'].includes(key)) {
+        delete env[key];
+      }
     }
-    const child = spawn('git', args, { cwd, env: safeEnv, windowsHide: true, stdio: ['ignore','pipe','pipe'] });
-    let stderr = '';
-    child.stderr.on('data', (data) => {
-      stderr = (stderr + data.toString()).slice(-6000);
-      const line = data.toString().trim();
-      if (line && !/authorization|token|password/i.test(line)) report(line.slice(0, 200));
+    if (token) {
+      env.GIT_CONFIG_COUNT = '1';
+      env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader';
+      env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
+    }
+    const child = spawn('git', [
+      '-c', 'http.followRedirects=false', '-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=90', ...args
+    ], {
+      cwd, env, signal, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe']
     });
-    child.on('error', (err) => reject(new Error(`Cannot start Git. Install Git for Windows and ensure git is on PATH. ${err.message}`)));
-    child.on('close', (code) => code === 0 ? resolve() : reject(new Error(`Git exited with code ${code}. ${token ? 'Check repository access and token permissions. ' : ''}${stderr.replaceAll(token || '\u0000', '[REDACTED]').slice(-400)}`)));
+    let spawnError;
+    child.stderr.on('data', data => {
+      const progress = data.toString().match(/(?:Receiving objects|Resolving deltas|Updating files): +[0-9]+%/g);
+      if (progress) report(progress.at(-1));
+    });
+    child.on('error', error => { spawnError = error; });
+    child.on('close', code => {
+      if (signal?.aborted) return reject(signal.reason);
+      if (spawnError) return reject(new Error('Cannot start Git. Install Git for Windows and ensure git is on PATH.'));
+      if (code !== 0) return reject(new Error(
+        `Git failed (exit ${code}). Check repository access, GitHub token permissions, network connectivity and disk space.`
+      ));
+      resolve();
+    });
   });
 }
-async function api(endpoint, token, accept = 'application/vnd.github+json') {
-  const response = await fetch(`https://api.github.com${endpoint}`, { headers: {
-    'Accept': accept, 'User-Agent': 'Github-Downloader-Electron', 'X-GitHub-Api-Version': '2022-11-28',
-    ...(token ? { Authorization: `Bearer ${token}` } : {})
-  }, redirect: 'follow' });
-  if (!response.ok) throw new Error(`GitHub API returned HTTP ${response.status} for ${endpoint}. ${response.status === 403 ? 'Check API rate limits or token permissions.' : ''}`);
-  return response;
+
+async function api(endpoint, token, signal, accept = 'application/vnd.github+json') {
+  const url = new URL(endpoint, 'https://api.github.com');
+  if (url.origin !== 'https://api.github.com') throw new Error('Unexpected GitHub API URL.');
+  const requestSignal = AbortSignal.any([AbortSignal.timeout(15 * 60_000), ...(signal ? [signal] : [])]);
+  let response;
+  try {
+    response = await fetch(url, { headers: {
+      Accept: accept, 'User-Agent': 'Github-Downloader-Electron', 'X-GitHub-Api-Version': '2022-11-28',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    }, redirect: 'follow', signal: requestSignal });
+  } catch {
+    signal?.throwIfAborted();
+    throw new Error('GitHub request failed. Check your connection and try again.');
+  }
+  if (response.ok) return response;
+  await response.body?.cancel();
+  const { status, headers } = response;
+  if (status === 429 || (status === 403 && (headers.get('x-ratelimit-remaining') === '0' || headers.has('retry-after')))) {
+    throw new Error('GitHub API rate limit reached. Try again later or use a token for public repositories.');
+  }
+  if (status === 401) throw new Error('GitHub rejected the token. Check that it is valid and has not expired.');
+  if (status === 403 || status === 404) {
+    throw new Error(`GitHub denied access or could not find the repository or release (HTTP ${status}). Check the URL and token Contents permissions.`);
+  }
+  throw new Error(`GitHub API request failed (HTTP ${status}). Try again later.`);
 }
-async function listAll(endpoint, token) {
+async function listAll(endpoint, token, signal) {
   const all = [];
   for (let page = 1; ; page++) {
     const separator = endpoint.includes('?') ? '&' : '?';
-    const response = await api(`${endpoint}${separator}per_page=100&page=${page}`, token);
+    const response = await api(`${endpoint}${separator}per_page=100&page=${page}`, token, signal);
     const batch = await response.json();
     if (!Array.isArray(batch)) throw new Error('Unexpected GitHub API response.');
     all.push(...batch);
-    if (batch.length < 100) break;
-    if (page >= 1000) throw new Error('Too many pages of GitHub releases.');
+    if (!/;\s*rel="next"/.test(response.headers.get('link') || '')) break;
+    if (page >= 1000) throw new Error('Too many pages of GitHub release data.');
   }
   return all;
 }
 function safeAssetName(name) {
-  const base = path.basename(String(name || 'asset.bin').replaceAll('\\','/'));
-  return base.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_') || 'asset.bin';
+  return Array.from(String(name || 'asset.bin')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')).slice(0, 50).join('')
+    .replace(/[. ]+$/, '') || 'asset.bin';
 }
-async function saveAsset(owner, repo, releaseId, asset, folder, token) {
-  const endpoint = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/assets/${asset.id}`;
-  let response = await api(endpoint, token, 'application/octet-stream');
-  if ((response.headers.get('content-type') || '').includes('json')) {
-    response = await fetch(asset.browser_download_url, { headers: {
-      'User-Agent': 'Github-Downloader-Electron', ...(token ? { Authorization: `Bearer ${token}` } : {})
-    }});
-    if (!response.ok) throw new Error(`Asset download failed (HTTP ${response.status}): ${asset.name}`);
+
+function githubId(id) {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid GitHub release or asset ID.');
+  return id;
+}
+
+async function saveAsset(owner, repo, asset, folder, token, signal) {
+  const id = githubId(asset.id);
+  const endpoint = `/repos/${owner}/${repo}/releases/assets/${id}`;
+  let response = await api(endpoint, token, signal, 'application/octet-stream');
+  const contentType = response.headers.get('content-type') || '';
+  if (new URL(response.url).origin === 'https://api.github.com' &&
+      !response.headers.has('content-disposition') && contentType.includes('json')) {
+    // Some public API responses return metadata instead of bytes.
+    await response.body?.cancel();
+    const url = new URL(asset.browser_download_url);
+    if (url.origin !== 'https://github.com' ||
+        !url.pathname.toLowerCase().startsWith(`/${owner}/${repo}/releases/download/`.toLowerCase())) {
+      throw new Error('Unexpected GitHub release download URL.');
+    }
+    response = await fetch(url, { signal: AbortSignal.any([
+      AbortSignal.timeout(15 * 60_000), ...(signal ? [signal] : [])
+    ]) });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Asset download failed (HTTP ${response.status}). Check release access.`);
+    }
   }
-  if (!response.body) throw new Error(`Empty download response for ${asset.name}`);
-  await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(path.join(folder, `${asset.id}_${safeAssetName(asset.name)}`)));
+  if (!response.body) throw new Error('Empty release asset download response.');
+  const file = path.join(folder, `${id}_${safeAssetName(asset.name)}`);
+  await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(file, { flags: 'wx' }), { signal });
+  if (!Number.isSafeInteger(asset.size) || (await fsp.stat(file)).size !== asset.size) {
+    throw new Error(`Release asset ${id} failed size verification.`);
+  }
 }
-async function zipDirectory(source, output) {
-  await new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(output, { flags: 'wx' });
-    const archive = archiver('zip', { zlib: { level: 6 } });
-    out.on('close', resolve);
-    out.on('error', reject);
-    archive.on('error', reject);
-    archive.on('warning', reject);
-    archive.pipe(out);
+
+async function zipDirectory(source, output, signal) {
+  const archive = new ZipArchive({ forceZip64: true, zlib: { level: 6 } });
+  archive.on('warning', error => archive.destroy(error));
+  const writing = pipeline(archive, fs.createWriteStream(output, { flags: 'wx' }), { signal });
+  try {
     archive.directory(source, false);
-    archive.finalize().catch(reject);
-  });
+    archive.finalize().catch(error => archive.destroy(error));
+    await writing;
+  } finally {
+    archive.abort();
+  }
 }
-async function runArchive(input, report) {
+
+async function runArchive(input, report, signal) {
   const { owner, repo } = parseRepo(input?.repo);
-  const token = String(input?.token || '').trim();
+  const token = (input?.token ?? '').trim();
+  if (!/^[!-~]{0,4096}$/.test(token)) throw new Error('Invalid GitHub token format.');
   const folder = String(input?.folder || '');
   if (!folder || !path.isAbsolute(folder)) throw new Error('Choose a valid destination folder.');
   const info = await fsp.stat(folder).catch(() => null);
   if (!info?.isDirectory()) throw new Error('Destination folder does not exist.');
   const startTime = new Date();
-  const filename = `${cleanFilename(owner)}_${cleanFilename(repo)}(${stamp(startTime)}).zip`;
-  const output = path.join(folder, filename);
-  if (fs.existsSync(output)) throw new Error(`File already exists: ${filename}. Wait one minute and retry or move the existing file.`);
+  let filename;
+  let output;
+  let pending;
   const temp = await fsp.mkdtemp(path.join(os.tmpdir(), 'github-downloader-'));
   const stage = path.join(temp, 'archive');
-  await fsp.mkdir(stage);
-  let completed = false;
   try {
+    await fsp.mkdir(stage);
     report({ stage: 'Repository', detail: 'Checking GitHub access...' });
-    const metadata = await (await api(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, token)).json();
-    const remote = `https://github.com/${owner}/${repo}.git`;
-    report({ stage: 'Source', detail: 'Cloning the default branch and working files...' });
-    await git(['clone', '--progress', remote, path.join(stage, 'source')], temp, token, (line) => report({stage:'Source',detail:line}));
-    report({ stage: 'History', detail: 'Cloning all Git refs, branches, and tags into a bare mirror...' });
-    await git(['clone', '--mirror', '--progress', remote, path.join(stage, 'git-mirror.git')], temp, token, (line) => report({stage:'History',detail:line}));
+    const metadata = await (await api(`/repos/${owner}/${repo}`, token, signal)).json();
+    const canonical = parseRepo(metadata.full_name);
+    const remote = `https://github.com/${canonical.owner}/${canonical.repo}.git`;
+    const mirror = path.join(stage, 'git-mirror.git');
+    const source = path.join(stage, 'source');
+    filename = `${canonical.owner}_${canonical.repo}(${stamp(startTime)}).zip`;
+    output = path.join(folder, filename);
+    if (await fsp.stat(output).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    })) throw new Error(`File already exists: ${filename}. Retry next minute or move the existing file.`);
+
+    report({ stage: 'History', detail: 'Cloning the Git mirror...' });
+    await git(['clone', '--mirror', '--progress', remote, mirror], temp, token,
+      detail => report({ stage: 'History', detail }), signal);
+    report({ stage: 'Source', detail: 'Checking out the default branch from the mirror...' });
+    await git(['clone', '--shared', '-c', 'core.symlinks=false', '-c', 'core.protectNTFS=true', mirror, source],
+      temp, '', detail => report({ stage: 'Source', detail }), signal);
+    await fsp.rm(path.join(source, '.git'), { recursive: true, force: true });
     report({ stage: 'Releases', detail: 'Finding all published GitHub releases...' });
-    const releases = await listAll(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases`, token);
+    const releases = await listAll(`/repos/${canonical.owner}/${canonical.repo}/releases`, token, signal);
     const releaseRoot = path.join(stage, 'releases');
     await fsp.mkdir(releaseRoot);
+    await fsp.writeFile(path.join(releaseRoot, 'index.json'), JSON.stringify(releases.map(release => release.id)));
     let assetCount = 0;
     for (let i = 0; i < releases.length; i++) {
+      signal?.throwIfAborted();
       const release = releases[i];
       const dir = path.join(releaseRoot, `${String(i+1).padStart(3,'0')}_${safeAssetName(release.tag_name || `release_${release.id}`)}`);
       await fsp.mkdir(dir);
       await fsp.writeFile(path.join(dir, 'release.json'), JSON.stringify(release, null, 2));
-      const assets = await listAll(`/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/${release.id}/assets`, token);
+      const assets = await listAll(`/repos/${canonical.owner}/${canonical.repo}/releases/${githubId(release.id)}/assets`, token, signal);
+      await fsp.writeFile(path.join(dir, 'assets.json'), JSON.stringify(assets, null, 2));
       for (let j = 0; j < assets.length; j++) {
         report({stage:'Releases',detail:`Release ${i+1}/${releases.length}: asset ${j+1}/${assets.length} (${assets[j].name})`});
-        await saveAsset(owner, repo, release.id, assets[j], dir, token);
+        await saveAsset(canonical.owner, canonical.repo, assets[j], dir, token, signal);
         assetCount++;
       }
     }
@@ -131,20 +209,31 @@ async function runArchive(input, report) {
     await fsp.writeFile(path.join(stage, 'ARCHIVE_INFO.txt'), [
       `Repository: ${owner}/${repo}`, `Archived at: ${startTime.toISOString()}`,
       `Default branch: ${metadata.default_branch}`, `Releases: ${releases.length}`, `Release assets: ${assetCount}`,
-      '', 'source/ contains the default branch working tree and its .git directory.',
+      '', 'source/ contains the default branch working files.',
       'git-mirror.git/ contains all Git refs, branches, tags and full Git history.',
       'releases/ contains release metadata and downloaded assets.',
       '', 'Git LFS objects and submodule contents are NOT included automatically.',
       'GitHub Actions artifacts, packages, wikis and deleted releases are not included.'
     ].join('\n'));
     report({ stage: 'ZIP', detail: 'Compressing archive...' });
-    await zipDirectory(stage, output);
-    completed = true;
+    pending = await fsp.mkdtemp(path.join(folder, '.github-downloader-'));
+    const stagedZip = path.join(pending, 'archive.part');
+    await zipDirectory(stage, stagedZip, signal);
+    signal?.throwIfAborted();
+    try {
+      await fsp.link(stagedZip, output);
+    } catch (error) {
+      if (error.code === 'EEXIST') throw new Error(`File already exists: ${filename}. Retry next minute or move the existing file.`);
+      if (['EPERM', 'ENOTSUP', 'EXDEV', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code)) {
+        throw new Error('Destination must support hard links for safe archive publication. Choose a local NTFS folder.');
+      }
+      throw error;
+    }
     report({ stage: 'Complete', detail: filename });
     return { filename, output, folder, releases: releases.length, assets: assetCount };
   } finally {
     await fsp.rm(temp, { recursive: true, force: true }).catch(() => {});
-    if (!completed) await fsp.rm(output, { force: true }).catch(() => {});
+    if (pending) await fsp.rm(pending, { recursive: true, force: true }).catch(() => {});
   }
 }
-module.exports = { runArchive, parseRepo, stamp };
+module.exports = { runArchive, parseRepo, stamp, listAll, zipDirectory };

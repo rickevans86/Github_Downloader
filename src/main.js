@@ -2,90 +2,171 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { runArchive, parseRepo } = require('./worker');
-const storePath = () => path.join(app.getPath('userData'), 'preferences.json');
-async function readStore() { try { return JSON.parse(await fs.readFile(storePath(), 'utf8')); } catch { return {}; } }
-async function writeStore(value) { await fs.mkdir(path.dirname(storePath()), {recursive:true}); await fs.writeFile(storePath(), JSON.stringify(value, null, 2), {mode:0o600}); }
-const normalizedRepo = (value) => { const {owner,repo} = parseRepo(value); return `${owner}/${repo}`; };
+const { pathToFileURL } = require('node:url');
+const { runArchive } = require('./worker');
+const { createPreferences, uniqueRepos } = require('./preferences');
+
+const page = path.join(__dirname, 'index.html');
+const pageUrl = pathToFileURL(page).href;
 let window;
-let active = false;
+let preferences;
+let active;
+let quitting = false;
+let closing = false;
+let completedFolder;
+
 function createWindow() {
-  window = new BrowserWindow({ width: 900, height: 730, minWidth: 680, minHeight: 560, webPreferences: {
-    preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true
-  }});
+  window = new BrowserWindow({
+    width: 900, height: 780, minWidth: 680, minHeight: 560,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'), contextIsolation: true,
+      nodeIntegration: false, sandbox: true
+    }
+  });
   window.setMenuBarVisibility(false);
-  window.loadFile(path.join(__dirname, 'index.html'));
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', event => event.preventDefault());
+  window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  window.on('close', event => {
+    if (!active) return;
+    event.preventDefault();
+    closing = true;
+    cancel();
+  });
+  window.loadFile(page);
 }
+
 app.whenReady().then(() => {
+  preferences = createPreferences(path.join(app.getPath('userData'), 'preferences.json'));
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
+app.on('before-quit', event => {
+  if (!active) return;
+  event.preventDefault();
+  quitting = true;
+  cancel();
+});
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
-ipcMain.handle('choose-folder', async () => {
-  const r = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'] });
-  return r.canceled ? null : r.filePaths[0];
-});
-ipcMain.handle('default-folder', () => app.getPath('downloads'));
-ipcMain.handle('open-folder', async (_e, folder) => {
-  if (typeof folder !== 'string' || !path.isAbsolute(folder)) return false;
-  try { const st = await fs.stat(folder); if (!st.isDirectory()) return false; await shell.openPath(folder); return true; } catch { return false; }
-});
-ipcMain.handle('archive', async (event, input) => {
-  if (active) throw new Error('An archive is already running.');
-  active = true;
-  try {
-    return await runArchive(input, (msg) => {
-      if (!event.sender.isDestroyed()) event.sender.send('archive-progress', msg);
-    });
-  } finally { active = false; }
-});
-ipcMain.handle('load-preferences', async () => {
-  const prefs = await readStore();
-  let token = '';
-  if (prefs.encryptedToken && safeStorage.isEncryptionAvailable()) {
-    try { token = safeStorage.decryptString(Buffer.from(prefs.encryptedToken, 'base64')); } catch { /* token unavailable */ }
-  }
-  return { token, savedToken: !!prefs.encryptedToken, repos: Array.isArray(prefs.repos) ? prefs.repos : [], folder: prefs.folder || app.getPath('downloads') };
-});
-ipcMain.handle('save-token', async (_event, token) => {
-  if (typeof token !== 'string' || token.length > 4096) throw new Error('Invalid token.');
-  const prefs = await readStore();
-  if (token && !safeStorage.isEncryptionAvailable()) throw new Error('Secure OS token storage is unavailable. Token was not saved.');
-  if (token) prefs.encryptedToken = safeStorage.encryptString(token.trim()).toString('base64');
-  else delete prefs.encryptedToken;
-  await writeStore(prefs);
-  return true;
-});
-ipcMain.handle('save-folder', async (_event, folder) => {
-  if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('Invalid folder.');
-  const prefs = await readStore(); prefs.folder = folder; await writeStore(prefs); return true;
-});
-ipcMain.handle('remove-repos', async (_event, repos) => {
-  if (!Array.isArray(repos)) throw new Error('Invalid selection.');
-  const selected = new Set(repos.map(normalizedRepo));
-  const prefs = await readStore(); prefs.repos = (prefs.repos || []).filter(r => !selected.has(r));
-  await writeStore(prefs); return prefs.repos;
-});
-ipcMain.handle('archive-many', async (event, input) => {
-  if (active) throw new Error('An archive is already running.');
-  if (!Array.isArray(input?.repos) || !input.repos.length || input.repos.length > 100) throw new Error('Select 1 to 100 repositories.');
-  const repos = [...new Set(input.repos.map(normalizedRepo))];
-  active = true;
-  const results = [];
-  try {
-    for (let i = 0; i < repos.length; i++) {
-      const repo = repos[i];
-      if (!event.sender.isDestroyed()) event.sender.send('archive-progress', {stage:`Repository ${i+1}/${repos.length}`,detail:repo});
-      try {
-        const result = await runArchive({repo, token:input.token, folder:input.folder}, msg => {
-          if (!event.sender.isDestroyed()) event.sender.send('archive-progress', {stage:`${i+1}/${repos.length} · ${msg.stage}`,detail:msg.detail});
-        });
-        results.push({repo, ok:true, ...result});
-        const prefs = await readStore();
-        prefs.repos = [repo, ...(prefs.repos || []).filter(r => r !== repo)].slice(0, 200);
-        await writeStore(prefs);
-      } catch (error) { results.push({repo, ok:false, error:error.message}); }
+
+function handle(channel, callback) {
+  ipcMain.handle(channel, (event, input) => {
+    const frame = event.senderFrame;
+    if (event.sender !== window?.webContents || !frame || frame.parent || frame.url !== pageUrl) {
+      throw new Error('Untrusted application frame.');
     }
-    return results;
-  } finally { active = false; }
+    return callback(input, event.sender);
+  });
+}
+
+function secureStorageAvailable() {
+  if (!safeStorage.isEncryptionAvailable()) return false;
+  if (process.platform !== 'linux') return true;
+  return ['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6'].includes(safeStorage.getSelectedStorageBackend());
+}
+
+function cancel() {
+  active?.abort(new Error('Download cancelled.'));
+}
+
+handle('choose-folder', async () => {
+  const result = await dialog.showOpenDialog(window, { properties: ['openDirectory', 'createDirectory'] });
+  if (result.canceled) return null;
+  const folder = result.filePaths[0];
+  await preferences.update(prefs => { prefs.folder = folder; });
+  return folder;
+});
+handle('open-folder', async () => {
+  const folder = completedFolder;
+  const stat = folder && await fs.stat(folder).catch(() => null);
+  if (!stat?.isDirectory() || await shell.openPath(folder)) {
+    throw new Error('Could not open the completed archive folder.');
+  }
+});
+handle('load-preferences', async () => {
+  const prefs = await preferences.read();
+  return {
+    savedToken: Boolean(prefs.encryptedToken),
+    repos: prefs.repos,
+    folder: typeof prefs.folder === 'string' && path.isAbsolute(prefs.folder) ? prefs.folder : app.getPath('downloads')
+  };
+});
+handle('save-token', async token => {
+  if (typeof token !== 'string' || !/^[!-~]{1,4096}$/.test(token.trim())) {
+    throw new Error('Enter a valid GitHub token before saving.');
+  }
+  if (!secureStorageAvailable()) throw new Error('Secure OS token storage is unavailable.');
+  const encrypted = safeStorage.encryptString(token.trim()).toString('base64');
+  await preferences.update(prefs => { prefs.encryptedToken = encrypted; });
+});
+handle('clear-token', () => preferences.update(prefs => { delete prefs.encryptedToken; }).then(() => undefined));
+handle('remove-repos', async repos => {
+  if (!Array.isArray(repos)) throw new Error('Invalid selection.');
+  const selected = new Set(uniqueRepos(repos).map(repo => repo.toLowerCase()));
+  const prefs = await preferences.update(value => {
+    value.repos = value.repos.filter(repo => !selected.has(repo.toLowerCase()));
+  });
+  return prefs.repos;
+});
+handle('cancel', cancel);
+handle('archive-many', async (input, sender) => {
+  if (active) throw new Error('An archive is already running.');
+  if (!Array.isArray(input?.repos) || !input.repos.length || input.repos.length > 100) {
+    throw new Error('Select 1 to 100 repositories.');
+  }
+  if (typeof input.token !== 'string' || !/^[!-~]{0,4096}$/.test(input.token.trim())) {
+    throw new Error('Invalid GitHub token format.');
+  }
+  const repos = uniqueRepos(input.repos);
+  const controller = new AbortController();
+  active = controller;
+  completedFolder = undefined;
+  const results = [];
+  const progress = message => {
+    if (!sender.isDestroyed()) sender.send('archive-progress', message);
+  };
+  try {
+    const prefs = await preferences.read();
+    const folder = typeof prefs.folder === 'string' && path.isAbsolute(prefs.folder) ? prefs.folder : app.getPath('downloads');
+    let token = input.token.trim();
+    if (!token && input.useSavedToken && prefs.encryptedToken) {
+      if (!secureStorageAvailable()) throw new Error('Secure OS token storage is unavailable.');
+      try {
+        token = safeStorage.decryptString(Buffer.from(prefs.encryptedToken, 'base64'));
+      } catch {
+        throw new Error('Could not read the saved token. Clear it and enter a new token.');
+      }
+    }
+    for (const [index, repo] of repos.entries()) {
+      if (controller.signal.aborted) break;
+      const position = `${index + 1}/${repos.length}`;
+      progress({ stage: `Repository ${position}`, detail: repo });
+      let result;
+      try {
+        result = await runArchive({ repo, token, folder }, message => {
+          progress({ ...message, stage: `${position} · ${message.stage}` });
+        }, controller.signal);
+      } catch (error) {
+        if (controller.signal.aborted) break;
+        results.push({ repo, ok: false, error: error.message });
+        continue;
+      }
+      completedFolder = result.folder;
+      const entry = { repo, ok: true, ...result };
+      results.push(entry);
+      try {
+        await preferences.update(current => { current.repos = uniqueRepos([repo, ...current.repos]).slice(0, 200); });
+      } catch {
+        entry.warning = 'Archive saved, but repository history could not be updated.';
+      }
+    }
+    return { results, cancelled: controller.signal.aborted };
+  } finally {
+    active = undefined;
+    if (quitting) app.quit();
+    else if (closing) {
+      closing = false;
+      window.close();
+    }
+  }
 });

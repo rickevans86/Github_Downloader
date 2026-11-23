@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/build-windows.yml'
       - 'src/**'
+      - 'test/**'
       - 'package.json'
       - 'package-lock.json'
   workflow_dispatch:
@@ -18,9 +19,6 @@ jobs:
     name: Build on local Windows runner
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 45
-    defaults:
-      run:
-        shell: pwsh
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -29,20 +27,32 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+
+      - name: Run automated tests
+        run: npm test
 
       - name: Build Windows installer and portable executable
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run build:win
 
+      - name: Verify both executables exist
+        run: |
+          if (!(Get-ChildItem dist -File -Filter '*Setup*.exe') -or
+              !(Get-ChildItem dist -File -Filter '*Portable.exe')) {
+            throw 'Expected both the Windows installer and portable executable.'
+          }
+
       - name: Upload Windows executables
         uses: actions/upload-artifact@v4
         with:
           name: Github-Downloader-Windows
           path: |
-            dist/*.exe
+            dist/*Setup*.exe
+            dist/*Portable.exe
           if-no-files-found: error
           retention-days: 30
