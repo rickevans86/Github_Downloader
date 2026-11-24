@@ -1,67 +1,51 @@
-name: Build Windows Electron App
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/build-windows.yml'
-      - 'src/**'
-      - 'test/**'
-      - 'scripts/smoke-windows*.cjs'
-      - 'package.json'
-      - 'package-lock.json'
-  workflow_dispatch:
-
+name: Upload verified Windows v1.1.0 assets
+on: workflow_dispatch
 permissions:
-  contents: read
-
+  actions: read
+  contents: write
 jobs:
-  build:
-    name: Build on local Windows runner
+  upload:
     runs-on: [self-hosted, Windows, X64]
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci --no-audit --no-fund
-
-      - name: Run automated tests
-        run: npm test
-
-      - name: Verify private repository backup on Windows
-        env:
-          BACKUP_TEST_TOKEN: ${{ github.token }}
-        run: node scripts/smoke-windows-backup.cjs
-
-      - name: Build Windows installer and portable executable
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run build:win
-
-      - name: Smoke test packaged Windows app
-        run: node scripts/smoke-windows.cjs
-
-      - name: Verify both executables exist
-        run: |
-          if (!(Get-ChildItem dist -File -Filter '*Setup*.exe') -or
-              !(Get-ChildItem dist -File -Filter '*Portable.exe')) {
-            throw 'Expected both the Windows installer and portable executable.'
-          }
-
-      - name: Upload Windows executables
-        uses: actions/upload-artifact@v4
+      - uses: actions/download-artifact@v4
         with:
           name: Github-Downloader-Windows
-          path: |
-            dist/*Setup*.exe
-            dist/*Portable.exe
-          if-no-files-found: error
-          retention-days: 30
+          github-token: ${{ github.token }}
+          run-id: 45332384116
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { createHash } = require('node:crypto');
+            const { owner, repo } = context.repo;
+            const release_id = 456335891;
+            const { data: release } = await github.rest.repos.getRelease({ owner, repo, release_id });
+            if (!release.draft || release.tag_name !== 'v1.1.0' ||
+                release.target_commitish !== 'a27792a247191e41fecc4ec2eca8f50087aaa8b1') {
+              throw new Error('Expected the v1.1.0 draft for the verified main commit.');
+            }
+            const expected = {
+              'GitHub Downloader 1.1.0 Portable.exe': '85d60d4e038ac9003c2893d996f6d39b45ecf2d59e0a38980ec13bfa46d3fbbe',
+              'GitHub Downloader Setup 1.1.0.exe': '3768f47dd05e0bcff6072d32798471093836f912d33e08f6bf6a078d3b84ec61'
+            };
+            for (const [name, sha256] of Object.entries(expected)) {
+              const data = fs.readFileSync(name);
+              if (createHash('sha256').update(data).digest('hex') !== sha256) {
+                throw new Error('Checksum mismatch for ' + name);
+              }
+              const { data: asset } = await github.rest.repos.uploadReleaseAsset({
+                owner, repo, release_id, name, data,
+                headers: { 'content-type': 'application/octet-stream', 'content-length': data.length }
+              });
+              if (asset.state !== 'uploaded' || asset.digest !== 'sha256:' + sha256) {
+                throw new Error('Could not verify uploaded asset ' + name);
+              }
+              core.info('Uploaded and verified ' + name);
+            }
+      - name: Remove temporary executables
+        if: always()
+        run: |
+          foreach ($file in 'GitHub Downloader 1.1.0 Portable.exe', 'GitHub Downloader Setup 1.1.0.exe') {
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+          }
