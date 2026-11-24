@@ -1,0 +1,90 @@
+'use strict';
+const http = require('node:http');
+const { randomBytes, timingSafeEqual } = require('node:crypto');
+const { networkInterfaces } = require('node:os');
+const { once } = require('node:events');
+
+const form = `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add a GitHub repository</title>
+<style>
+body{font:1rem system-ui;color:#e2e8f0;background:#101827;margin:0;padding:2rem 1rem}
+main{max-width:28rem;margin:auto}label{display:block;margin:1rem 0 .35rem}
+input,button{box-sizing:border-box;font:inherit;padding:.75rem;width:100%;border:1px solid #64748b;border-radius:.5rem}
+input{background:#192336;color:inherit}button{margin-top:1rem;background:#93c5fd;color:#101827;font-weight:600}
+</style>
+<main><h1>Add a GitHub repository</h1>
+<form method="post" action="/repositories">
+<label for="repo">GitHub repository URL</label>
+<input id="repo" name="repo" maxlength="512" autocapitalize="none" spellcheck="false" required>
+<label for="code">Access code</label>
+<input id="code" name="code" type="password" autocomplete="off" maxlength="24" required>
+<button>Add to list</button></form></main></html>`;
+
+function privateAddress(address) {
+  return /^10\.|^192\.168\.|^172\.(?:1[6-9]|2[0-9]|3[01])\./.test(address);
+}
+
+async function startLanServer(addRepo, host) {
+  host ??= Object.values(networkInterfaces()).flat().find(item =>
+    item?.family === 'IPv4' && !item.internal && privateAddress(item.address))?.address;
+  if (!host) throw new Error('No private IPv4 network address is available.');
+  const code = randomBytes(12).toString('hex');
+  let origin;
+  let pending = false;
+  const server = http.createServer({ requestTimeout: 10000, headersTimeout: 5000, maxHeaderSize: 4096 },
+    async (request, response) => {
+      const send = (status, content, type = 'text/plain') => {
+        response.writeHead(status, {
+          'Content-Type': type + '; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+          'X-Content-Type-Options': 'nosniff',
+          'Referrer-Policy': 'no-referrer'
+        });
+        response.end(content);
+      };
+      if ('http://' + request.headers.host !== origin) return send(403, 'Open the address shown in GitHub Downloader.');
+      if (request.method === 'GET' && request.url === '/') return send(200, form, 'text/html');
+      if (request.method !== 'POST' || request.url !== '/repositories') return send(404, 'Page not found.');
+      if (request.headers.origin !== origin) return send(403, 'Submit the form from the LAN page.');
+      if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers['content-type'] || '')) {
+        return send(415, 'Open the LAN page and use the form.');
+      }
+      if (!/^\d+$/.test(request.headers['content-length'] || '') || Number(request.headers['content-length']) > 4096) {
+        return send(413, 'The form submission is too large.');
+      }
+      try {
+        let body = '';
+        request.setTimeout(5000, () => request.destroy());
+        request.setEncoding('utf8');
+        for await (const chunk of request) body += chunk;
+        const data = new URLSearchParams(body);
+        const supplied = Buffer.from(data.get('code')?.trim() ?? '');
+        const expected = Buffer.from(code);
+        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+          return send(403, 'Invalid access code. Go back and enter the code shown in GitHub Downloader.');
+        }
+        const repo = data.get('repo');
+        if (!repo || repo.length > 512) return send(400, 'Enter a GitHub repository URL.');
+        if (pending) return send(409, 'Another repository is being saved. Try again shortly.');
+        pending = true;
+        try {
+          await addRepo(repo);
+        } finally {
+          pending = false;
+        }
+        send(200, form.replace('</form>', '</form><p>Repository saved to the list.</p>'), 'text/html');
+      } catch {
+        if (!response.destroyed) send(400, 'Could not save the repository. Check the URL and the shared list.');
+      }
+    });
+  server.maxConnections = 16;
+  const listening = once(server, 'listening');
+  server.listen(0, host);
+  await listening;
+  origin = `http://${host}:${server.address().port}`;
+  return { url: origin, code, close: () => { server.close(); server.closeAllConnections(); } };
+}
+
+module.exports = { startLanServer };

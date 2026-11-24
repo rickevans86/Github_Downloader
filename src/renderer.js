@@ -6,6 +6,7 @@
   let busy = false;
   let addingRepo = false;
   let history = [];
+  let lanRunning = false;
   const checked = () => [...document.querySelectorAll('.repo-check:checked')].map(el => el.value);
 
   function renderHistory() {
@@ -39,11 +40,29 @@
     $('use-saved').disabled = !prefs.savedToken;
     $('clear-token').disabled = !prefs.savedToken;
     renderHistory();
+    showLan(prefs.lan);
+    $('schedule-enabled').checked = prefs.schedule.enabled;
+    $('schedule-time').value = prefs.schedule.time;
+    showSchedule(prefs.schedule);
+  }
+
+  function showLan(lan) {
+    lanRunning = Boolean(lan);
+    $('lan-toggle').textContent = lan ? 'Stop LAN server' : 'Start LAN server';
+    $('lan-status').hidden = !lan;
+    $('lan-address').textContent = lan ? lan.url : '';
+    $('lan-code').textContent = lan ? `Access code: ${lan.code}` : '';
+  }
+
+  function showSchedule(schedule) {
+    $('schedule-status').textContent = schedule.next
+      ? `Next backup: ${new Date(schedule.next).toLocaleString()}`
+      : 'Daily backups are off.';
   }
 
   function setBusy(value) {
     busy = value;
-    $('start').disabled = value;
+    $('start').disabled = value || addingRepo;
     $('latest-release-only').disabled = value;
     $('add-repo').disabled = value || addingRepo;
     $('browse').disabled = value;
@@ -99,6 +118,33 @@
     } catch (error) { showError(error); }
     finally { $('reset-folder').disabled = busy; }
   });
+  $('lan-toggle').addEventListener('click', async () => {
+    $('lan-toggle').disabled = true;
+    try {
+      if (lanRunning) {
+        await downloader.stopLan();
+        showLan();
+      } else {
+        showLan(await downloader.startLan());
+      }
+      $('error').textContent = '';
+    } catch (error) { showError(error); }
+    finally { $('lan-toggle').disabled = false; }
+  });
+  $('save-schedule').addEventListener('click', async () => {
+    $('save-schedule').disabled = true;
+    try {
+      showSchedule(await downloader.saveSchedule({
+        enabled: $('schedule-enabled').checked, time: $('schedule-time').value
+      }));
+      $('error').textContent = '';
+    } catch (error) { showError(error); }
+    finally { $('save-schedule').disabled = false; }
+  });
+  downloader.onRepositoriesUpdated(repos => {
+    history = repos;
+    renderHistory();
+  });
   $('save-token').addEventListener('click', async () => {
     try {
       await downloader.saveToken($('token').value);
@@ -131,6 +177,57 @@
     $('detail').textContent = detail;
   });
   $('cancel').addEventListener('click', () => downloader.cancel().catch(showError));
+  function startBackup(stage) {
+    setBusy(true);
+    $('open').hidden = true;
+    $('result').textContent = '';
+    $('error').textContent = '';
+    $('stage').textContent = stage;
+    $('detail').textContent = '';
+  }
+
+  async function showResults({ results, cancelled }) {
+    const completed = results.filter(result => result.ok);
+    const saved = completed.filter(result => !result.skipped);
+    const unchanged = completed.length - saved.length;
+    const errors = results.flatMap(result => {
+      const message = result.ok ? result.warning : result.error;
+      return message ? [`${result.repo}: ${message}`] : [];
+    });
+    const newReleases = completed.reduce((total, result) => total + result.releases, 0);
+    const skippedReleases = completed.reduce((total, result) => total + result.skippedReleases, 0);
+    $('result').textContent = `${saved.length} repository ZIP(s) saved. ${saved.map(result => result.filename).join(', ')} ` +
+      `${unchanged} unchanged. Release ZIPs: ${newReleases} new, ${skippedReleases} already saved.`;
+    $('error').textContent = errors.join('\n');
+    $('stage').textContent = cancelled ? 'Cancelled' : errors.length ? 'Completed with errors' : 'Complete';
+    $('detail').textContent = '';
+    $('open').hidden = completed.length === 0;
+    try {
+      history = (await downloader.loadPreferences()).repos;
+      renderHistory();
+    } catch (error) {
+      $('error').textContent = [...errors, error.message].join('\n');
+    }
+  }
+
+  downloader.onScheduledBackup(async message => {
+    if (message.starting) {
+      startBackup('Starting scheduled backup');
+      showSchedule(message.schedule);
+      return;
+    }
+    try {
+      if (message.error) {
+        $('stage').textContent = 'Scheduled backup failed';
+        showError(new Error(message.error));
+      } else {
+        await showResults(message);
+      }
+    } finally {
+      setBusy(false);
+    }
+  });
+
   $('start').addEventListener('click', async () => {
     if (busy) return;
     const repos = checked();
@@ -139,38 +236,12 @@
       $('error').textContent = 'Enter a repository URL or select a repository from the list.';
       return;
     }
-    setBusy(true);
-    $('open').hidden = true;
-    $('result').textContent = '';
-    $('error').textContent = '';
-    $('stage').textContent = 'Starting';
-    $('detail').textContent = '';
+    startBackup('Starting');
     try {
-      const { results, cancelled } = await downloader.archiveMany({
+      await showResults(await downloader.archiveMany({
         repos, token: $('token').value, useSavedToken: $('use-saved').checked,
         latestReleaseOnly: $('latest-release-only').checked
-      });
-      const completed = results.filter(result => result.ok);
-      const saved = completed.filter(result => !result.skipped);
-      const unchanged = completed.length - saved.length;
-      const errors = results.flatMap(result => {
-        const message = result.ok ? result.warning : result.error;
-        return message ? [`${result.repo}: ${message}`] : [];
-      });
-      const newReleases = completed.reduce((total, result) => total + result.releases, 0);
-      const skippedReleases = completed.reduce((total, result) => total + result.skippedReleases, 0);
-      $('result').textContent = `${saved.length} repository ZIP(s) saved. ${saved.map(result => result.filename).join(', ')} ` +
-        `${unchanged} unchanged. Release ZIPs: ${newReleases} new, ${skippedReleases} already saved.`;
-      $('error').textContent = errors.join('\n');
-      $('stage').textContent = cancelled ? 'Cancelled' : errors.length ? 'Completed with errors' : 'Complete';
-      $('detail').textContent = '';
-      $('open').hidden = completed.length === 0;
-      try {
-        history = (await downloader.loadPreferences()).repos;
-        renderHistory();
-      } catch (error) {
-        $('error').textContent = [...errors, error.message].join('\n');
-      }
+      }));
     } catch (error) {
       $('stage').textContent = 'Failed';
       showError(error);

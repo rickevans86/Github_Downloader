@@ -51,3 +51,11 @@ Each release is saved as `Downloads/owner_repo/Releases/<version-tag>.zip` (or u
 Run the same portable executable from a network folder to share its settings. The app reads `repositories.json` and `github-token.txt` beside the executable. The list is a JSON array of repository names in `owner/repo` format. Reload the app to see list changes made by another machine. Updating the list or token requires write permission to the network folder. If there is no shared list yet, the first list edit seeds it from that machine's previous local list. The destination selected via **Browse** is still a local preference.
 
 `github-token.txt` contains the token in plain text. Restrict read access to the file and use a fine-grained token with read-only Contents access. A previously saved Windows-encrypted token remains usable on the machine that saved it until you replace or clear it there.
+
+## LAN repository entry
+
+Turn on **Start LAN server** while the app is open. Open the shown address on another device on the same trusted network, enter the access code shown in the app, and submit a GitHub repository URL. The app updates the shared list without starting a backup. The server uses HTTP on a private IPv4 address and generates a fresh access code on each start. Windows Firewall may require allowing access on private networks.
+
+## Scheduled backups
+
+Enable **Run a daily backup**, choose a local time and click **Save schedule**. The schedule is saved on this computer. The app backs up the shared repository list using its saved token, if present, and downloads latest releases only. Leave the app open at the scheduled time. If a backup is already running, the scheduled one waits until it finishes. Opening the app after the scheduled time schedules the next daily run.

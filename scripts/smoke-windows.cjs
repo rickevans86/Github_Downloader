@@ -31,7 +31,14 @@ async function checkPreferences(page, executable) {
       id: 1,
       method: 'Runtime.evaluate',
       params: {
-        expression: '(async () => { const before = await window.downloader.loadPreferences(); const reset = await window.downloader.resetFolder(); const after = await window.downloader.loadPreferences(); return { before: before.folder, reset, after: after.folder }; })()',
+        expression: `(async () => {
+          const before = await window.downloader.loadPreferences();
+          const reset = await window.downloader.resetFolder();
+          const schedule = await window.downloader.saveSchedule({ enabled: true, time: '23:59' });
+          const after = await window.downloader.loadPreferences();
+          return { before: before.folder, reset, after: after.folder, schedule, saved: after.schedule,
+            latestOnly: document.getElementById('latest-release-only').checked };
+        })()`,
         awaitPromise: true,
         returnByValue: true
       }
@@ -44,6 +51,10 @@ async function checkPreferences(page, executable) {
     assert.equal(result.result.value.before, path.join(path.dirname(executable), 'Custom'));
     assert.equal(result.result.value.reset, defaultFolder);
     assert.equal(result.result.value.after, defaultFolder);
+    assert.equal(result.result.value.latestOnly, true);
+    assert.equal(result.result.value.schedule.enabled, true);
+    assert.equal(result.result.value.schedule.time, '23:59');
+    assert.deepEqual(result.result.value.saved, result.result.value.schedule);
     console.log('Packaged Windows app accepted preferences IPC from its main frame.');
   } finally {
     socket.close();
