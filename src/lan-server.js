@@ -4,7 +4,11 @@ const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { networkInterfaces } = require('node:os');
 const { once } = require('node:events');
 
-const form = `<!doctype html><html lang="en"><meta charset="utf-8">
+const accessCodeField = `<label for="code">Access code</label>
+<input id="code" name="code" type="password" autocomplete="off" maxlength="24" required>`;
+
+function repositoryForm(requireCode) {
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Add a GitHub repository</title>
 <style>
@@ -24,19 +28,21 @@ button{margin-top:1rem;background:#93c5fd;color:#101827;font-weight:600}
 <form method="post" action="/repositories">
 <label for="repo">GitHub repository URL</label>
 <input id="repo" name="repo" inputmode="url" maxlength="512" autocapitalize="none" spellcheck="false" required>
-<label for="code">Access code</label>
-<input id="code" name="code" type="password" autocomplete="off" maxlength="24" required>
+${requireCode ? accessCodeField : ''}
 <button>Add to list</button></form></main></html>`;
+}
 
 function privateAddress(address) {
   return /^10\.|^192\.168\.|^172\.(?:1[6-9]|2[0-9]|3[01])\./.test(address);
 }
 
-async function startLanServer(addRepo, host) {
+async function startLanServer(addRepo, { host, allowWithoutCode = false } = {}) {
   host ??= Object.values(networkInterfaces()).flat().find(item =>
     item?.family === 'IPv4' && !item.internal && privateAddress(item.address))?.address;
   if (!host) throw new Error('No private IPv4 network address is available.');
-  const code = randomBytes(12).toString('hex');
+  const code = allowWithoutCode ? null : randomBytes(12).toString('hex');
+  const expected = code === null ? null : Buffer.from(code);
+  const form = repositoryForm(expected !== null);
   let origin;
   let pending = false;
   const server = http.createServer({ requestTimeout: 10000, headersTimeout: 5000, maxHeaderSize: 4096 },
@@ -67,10 +73,11 @@ async function startLanServer(addRepo, host) {
         request.setEncoding('utf8');
         for await (const chunk of request) body += chunk;
         const data = new URLSearchParams(body);
-        const supplied = Buffer.from(data.get('code')?.trim() ?? '');
-        const expected = Buffer.from(code);
-        if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-          return send(403, 'Invalid access code. Go back and enter the code shown in GitHub Downloader.');
+        if (expected) {
+          const supplied = Buffer.from(data.get('code')?.trim() ?? '');
+          if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+            return send(403, 'Invalid access code. Go back and enter the code shown in GitHub Downloader.');
+          }
         }
         const repo = data.get('repo');
         if (!repo || repo.length > 512) return send(400, 'Enter a GitHub repository URL.');

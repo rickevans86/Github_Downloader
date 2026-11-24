@@ -171,7 +171,7 @@ handle('remove-repos', async repos => {
   const prefs = await preferences.read();
   return sharedSettings.updateRepos(prefs.repos, current => current.filter(repo => !selected.has(repo.toLowerCase())));
 });
-handle('start-lan', async () => {
+handle('start-lan', async allowWithoutCode => {
   if (lan) return { url: lan.url, code: lan.code };
   if (lanStarting) throw new Error('The LAN server is already starting.');
   lanStarting = true;
@@ -180,7 +180,7 @@ handle('start-lan', async () => {
     const server = await startLanServer(async repo => {
       const repos = await rememberRepo(repo);
       sendToWindow('repositories-updated', repos);
-    });
+    }, { allowWithoutCode: allowWithoutCode === true });
     if (window !== ownerWindow || quitting) {
       server.close();
       throw new Error('The app is closing.');

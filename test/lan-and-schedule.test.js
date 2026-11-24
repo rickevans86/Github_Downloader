@@ -6,7 +6,7 @@ const { createSchedule, nextRun } = require('../src/schedule');
 
 test('LAN page requires its access code and origin before saving a repository', async t => {
   const added = [];
-  const lan = await startLanServer(repo => added.push(repo), '127.0.0.1');
+  const lan = await startLanServer(repo => added.push(repo), { host: '127.0.0.1' });
   t.after(lan.close);
   const page = await fetch(lan.url);
   assert.equal(page.status, 200);
@@ -20,6 +20,23 @@ test('LAN page requires its access code and origin before saving a repository', 
   assert.equal((await submit(lan.code, 'http://example.com')).status, 403);
   assert.deepEqual(added, []);
   assert.equal((await submit(lan.code)).status, 200);
+  assert.deepEqual(added, ['Owner/Repo']);
+});
+
+test('LAN additions can be allowed without a code while keeping the origin check', async t => {
+  const added = [];
+  const lan = await startLanServer(repo => added.push(repo), { host: '127.0.0.1', allowWithoutCode: true });
+  t.after(lan.close);
+  assert.equal(lan.code, null);
+  assert.doesNotMatch(await (await fetch(lan.url)).text(), /name="code"/);
+  const submit = origin => fetch(lan.url + '/repositories', {
+    method: 'POST',
+    headers: { Origin: origin },
+    body: new URLSearchParams({ repo: 'Owner/Repo' })
+  });
+  assert.equal((await submit('http://example.com')).status, 403);
+  assert.deepEqual(added, []);
+  assert.equal((await submit(lan.url)).status, 200);
   assert.deepEqual(added, ['Owner/Repo']);
 });
 
