@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "build:win": "electron-builder --win nsis portable",
+    "build:win": "electron-builder --win nsis portable --publish never",
     "test": "node --test"
   },
   "dependencies": {
