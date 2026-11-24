@@ -16,7 +16,7 @@ contextBridge.exposeInMainWorld('downloader', {
   archiveMany: options => ipcRenderer.invoke('archive-many', options),
   cancel: () => ipcRenderer.invoke('cancel'),
   openFolder: () => ipcRenderer.invoke('open-folder'),
-  startLan: () => ipcRenderer.invoke('start-lan'),
+  startLan: allowWithoutCode => ipcRenderer.invoke('start-lan', allowWithoutCode),
   stopLan: () => ipcRenderer.invoke('stop-lan'),
   saveSchedule: settings => ipcRenderer.invoke('save-schedule', settings),
   onProgress: callback => subscribe('archive-progress', callback),

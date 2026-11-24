@@ -50,8 +50,12 @@
     lanRunning = Boolean(lan);
     $('lan-toggle').textContent = lan ? 'Stop LAN server' : 'Start LAN server';
     $('lan-status').hidden = !lan;
+    $('lan-no-code').disabled = lanRunning;
+    if (lan) $('lan-no-code').checked = lan.code === null;
     $('lan-address').textContent = lan ? lan.url : '';
-    $('lan-code').textContent = lan ? `Access code: ${lan.code}` : '';
+    $('lan-code').textContent = lan
+      ? (lan.code ? `Access code: ${lan.code}` : 'Anyone who can reach this page can add repositories.')
+      : '';
   }
 
   function showSchedule(schedule) {
@@ -120,16 +124,20 @@
   });
   $('lan-toggle').addEventListener('click', async () => {
     $('lan-toggle').disabled = true;
+    $('lan-no-code').disabled = true;
     try {
       if (lanRunning) {
         await downloader.stopLan();
         showLan();
       } else {
-        showLan(await downloader.startLan());
+        showLan(await downloader.startLan($('lan-no-code').checked));
       }
       $('error').textContent = '';
     } catch (error) { showError(error); }
-    finally { $('lan-toggle').disabled = false; }
+    finally {
+      $('lan-toggle').disabled = false;
+      $('lan-no-code').disabled = lanRunning;
+    }
   });
   $('save-schedule').addEventListener('click', async () => {
     $('save-schedule').disabled = true;

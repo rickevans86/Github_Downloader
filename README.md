@@ -54,7 +54,7 @@ Run the same portable executable from a network folder to share its settings. Th
 
 ## LAN repository entry
 
-Turn on **Start LAN server** while the app is open. Open the shown address on another device on the same trusted network, enter the access code shown in the app, and submit a GitHub repository URL. The app updates the shared list without starting a backup. The server uses HTTP on a private IPv4 address and generates a fresh access code on each start. Windows Firewall may require allowing access on private networks.
+Turn on **Start LAN server** while the app is open. Open the shown address on another device on the same trusted network, enter the access code shown in the app, and submit a GitHub repository URL. The app updates the shared list without starting a backup. The server uses HTTP on a private IPv4 address and generates a fresh access code on each start. Select **Allow LAN additions without an access code** before starting the server to let anyone who can reach the page add repositories. Stop the server before changing this option. Windows Firewall may require allowing access on private networks.
 
 ## Scheduled backups
 
