@@ -7,6 +7,7 @@ on:
       - '.github/workflows/build-windows.yml'
       - 'src/**'
       - 'test/**'
+      - 'scripts/smoke-windows.cjs'
       - 'package.json'
       - 'package-lock.json'
   workflow_dispatch:
@@ -39,6 +40,9 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run build:win
+
+      - name: Smoke test packaged Windows app
+        run: node scripts/smoke-windows.cjs
 
       - name: Verify both executables exist
         run: |

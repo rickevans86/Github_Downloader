@@ -2,12 +2,11 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { pathToFileURL } = require('node:url');
+const { isApplicationPage } = require('./application-page');
 const { runArchive } = require('./worker');
 const { createPreferences, uniqueRepos } = require('./preferences');
 
 const page = path.join(__dirname, 'index.html');
-const pageUrl = pathToFileURL(page).href;
 let window;
 let preferences;
 let active;
@@ -52,7 +51,7 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 function handle(channel, callback) {
   ipcMain.handle(channel, (event, input) => {
     const frame = event.senderFrame;
-    if (event.sender !== window?.webContents || !frame || frame.parent || frame.url !== pageUrl) {
+    if (event.sender !== window?.webContents || !frame || frame.parent || !isApplicationPage(frame.url, page)) {
       throw new Error('Untrusted application frame.');
     }
     return callback(input, event.sender);
