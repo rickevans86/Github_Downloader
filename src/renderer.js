@@ -46,6 +46,7 @@
     $('start').disabled = value;
     $('add-repo').disabled = value || addingRepo;
     $('browse').disabled = value;
+    $('reset-folder').disabled = value;
     $('remove-selected').disabled = value;
     $('cancel').hidden = !value;
     $('progress').hidden = !value;
@@ -88,6 +89,14 @@
       if (folder) $('folder').value = folder;
     } catch (error) { showError(error); }
     finally { $('browse').disabled = busy; }
+  });
+  $('reset-folder').addEventListener('click', async () => {
+    $('reset-folder').disabled = true;
+    try {
+      $('folder').value = await downloader.resetFolder();
+      $('error').textContent = '';
+    } catch (error) { showError(error); }
+    finally { $('reset-folder').disabled = busy; }
   });
   $('save-token').addEventListener('click', async () => {
     try {

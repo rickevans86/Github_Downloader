@@ -31,7 +31,7 @@ async function checkPreferences(page, executable) {
       id: 1,
       method: 'Runtime.evaluate',
       params: {
-        expression: '(async () => await window.downloader.loadPreferences())()',
+        expression: '(async () => { const before = await window.downloader.loadPreferences(); const reset = await window.downloader.resetFolder(); const after = await window.downloader.loadPreferences(); return { before: before.folder, reset, after: after.folder }; })()',
         awaitPromise: true,
         returnByValue: true
       }
@@ -40,7 +40,10 @@ async function checkPreferences(page, executable) {
     const { result, error } = JSON.parse(message.data);
     assert.ok(!error, JSON.stringify(error));
     assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
-    assert.equal(result.result.value.folder, path.join(path.dirname(executable), 'Downloads'));
+    const defaultFolder = path.join(path.dirname(executable), 'Downloads');
+    assert.equal(result.result.value.before, path.join(path.dirname(executable), 'Custom'));
+    assert.equal(result.result.value.reset, defaultFolder);
+    assert.equal(result.result.value.after, defaultFolder);
     console.log('Packaged Windows app accepted preferences IPC from its main frame.');
   } finally {
     socket.close();
@@ -51,6 +54,9 @@ async function main() {
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'gh-downloader-smoke-'));
   const executable = path.resolve('dist/win-unpacked/GitHub Downloader.exe');
   await fs.access(executable);
+  await fs.writeFile(path.join(profile, 'preferences.json'), JSON.stringify({
+    folder: path.join(path.dirname(executable), 'Custom')
+  }));
   const child = spawn(executable, [
     `--user-data-dir=${profile}`, '--remote-debugging-port=0', '--disable-gpu'
   ], { stdio: 'inherit', windowsHide: true });

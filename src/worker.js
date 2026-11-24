@@ -7,6 +7,8 @@ const { spawn } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
 const { Readable } = require('node:stream');
 const { ZipArchive } = require('archiver');
+const lockfile = require('proper-lockfile');
+const { listReleaseArchives, releaseFilename } = require('./release-archives');
 function parseRepo(raw) {
   const match = typeof raw === 'string' && raw.trim().match(
     /^(?:https:\/\/github\.com\/|git@github\.com:)?([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)\/([a-z0-9_.-]{1,104})\/?$/i
@@ -191,7 +193,7 @@ async function ensureDestination(folder) {
   }
 }
 
-async function publishZip(source, output, signal, allowExisting = false) {
+async function publishZip(source, output, signal) {
   const pending = await fsp.mkdtemp(path.join(path.dirname(output), '.github-downloader-'));
   try {
     const stagedZip = path.join(pending, 'archive.part');
@@ -199,10 +201,8 @@ async function publishZip(source, output, signal, allowExisting = false) {
     signal?.throwIfAborted();
     try {
       await fsp.link(stagedZip, output);
-      return true;
     } catch (error) {
       if (error.code === 'EEXIST') {
-        if (allowExisting && (await fsp.lstat(output)).isFile()) return false;
         throw new Error(`File already exists: ${path.basename(output)}.`);
       }
       if (['EPERM', 'ENOTSUP', 'EXDEV', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code)) {
@@ -222,37 +222,60 @@ async function saveReleases({ owner, repo }, folder, temp, token, report, signal
   const counts = { releases: 0, skippedReleases: 0, assets: 0 };
   const root = path.join(folder, 'Releases');
   await ensureDestination(root);
-  for (const [index, release] of releases.entries()) {
-    signal?.throwIfAborted();
-    const id = githubId(release.id);
-    const output = path.join(root, `release-${id}.zip`);
-    const existing = await fsp.lstat(output).catch(error => {
-      if (error.code !== 'ENOENT') throw error;
-    });
-    if (existing) {
-      if (!existing.isFile()) throw new Error(`Release ZIP path is occupied: ${output}`);
-      counts.skippedReleases++;
-      continue;
-    }
+  if (!releases.length) return counts;
 
-    const stage = await fsp.mkdtemp(path.join(temp, 'release-'));
-    try {
-      const assets = await listAll(`${endpoint}/${id}/assets`, token, signal);
-      await fsp.writeFile(path.join(stage, 'release.json'), JSON.stringify(release, null, 2));
-      await fsp.writeFile(path.join(stage, 'assets.json'), JSON.stringify(assets, null, 2));
-      for (const [assetIndex, asset] of assets.entries()) {
-        report({ stage: 'Releases', detail: `Release ${index + 1}/${releases.length}: asset ${assetIndex + 1}/${assets.length} (${asset.name})` });
-        await saveAsset(owner, repo, asset, stage, token, signal);
+  let unlock;
+  try {
+    unlock = await lockfile.lock(root, { retries: { retries: 4, minTimeout: 250 } });
+  } catch {
+    throw new Error('Could not lock the Releases folder. Retry after other copies finish backing up this repository.');
+  }
+  try {
+    const { archives, names } = await listReleaseArchives(root);
+    for (const [index, release] of releases.entries()) {
+      signal?.throwIfAborted();
+      const id = githubId(release.id);
+      const existing = archives.get(id);
+      if (existing && existing !== `release-${id}.zip`) {
+        counts.skippedReleases++;
+        continue;
       }
-      if (await publishZip(stage, output, signal, true)) {
+
+      if (existing) names.delete(existing.toLowerCase());
+      const filename = releaseFilename(release.tag_name, id, names);
+      const output = path.join(root, filename);
+      if (existing) {
+        const previous = path.join(root, existing);
+        if (filename !== existing) {
+          await fsp.link(previous, output);
+          await fsp.unlink(previous);
+          archives.set(id, filename);
+        }
+        names.add(filename.toLowerCase());
+        counts.skippedReleases++;
+        continue;
+      }
+
+      const stage = await fsp.mkdtemp(path.join(temp, 'release-'));
+      try {
+        const assets = await listAll(`${endpoint}/${id}/assets`, token, signal);
+        await fsp.writeFile(path.join(stage, 'release.json'), JSON.stringify(release, null, 2));
+        await fsp.writeFile(path.join(stage, 'assets.json'), JSON.stringify(assets, null, 2));
+        for (const [assetIndex, asset] of assets.entries()) {
+          report({ stage: 'Releases', detail: `Release ${index + 1}/${releases.length}: asset ${assetIndex + 1}/${assets.length} (${asset.name})` });
+          await saveAsset(owner, repo, asset, stage, token, signal);
+        }
+        await publishZip(stage, output, signal);
+        names.add(filename.toLowerCase());
+        archives.set(id, filename);
         counts.releases++;
         counts.assets += assets.length;
-      } else {
-        counts.skippedReleases++;
+      } finally {
+        await fsp.rm(stage, { recursive: true, force: true }).catch(() => {});
       }
-    } finally {
-      await fsp.rm(stage, { recursive: true, force: true }).catch(() => {});
     }
+  } finally {
+    await unlock();
   }
   return counts;
 }

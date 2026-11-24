@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
 const { openPromise } = require('yauzl');
-const { saveReleases } = require('../src/worker');
+const { saveReleases, zipDirectory } = require('../src/worker');
 
 test('saves new release ZIPs and skips existing ones without requesting their assets', async t => {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'downloader-releases-'));
@@ -26,7 +26,7 @@ test('saves new release ZIPs and skips existing ones without requesting their as
 
   const backup = () => saveReleases(repository, folder, folder, '', () => {});
   const root = path.join(folder, 'Releases');
-  const first = path.join(root, 'release-1.zip');
+  const first = path.join(root, 'v1.zip');
   assert.deepEqual(await backup(), { releases: 1, skippedReleases: 0, assets: 1 });
   const original = await fs.readFile(first);
   const zip = await openPromise(first);
@@ -42,6 +42,27 @@ test('saves new release ZIPs and skips existing ones without requesting their as
   routes.length = 0;
   assert.deepEqual(await backup(), { releases: 1, skippedReleases: 1, assets: 0 });
   assert.deepEqual(routes, ['/repos/Owner/Repo/releases', '/repos/Owner/Repo/releases/2/assets']);
-  assert.deepEqual((await fs.readdir(root)).sort(), ['release-1.zip', 'release-2.zip']);
+  assert.deepEqual((await fs.readdir(root)).sort(), ['v1.zip', 'v2.zip']);
   assert.deepEqual(await fs.readFile(first), original);
+});
+
+test('renames old release ZIPs without requesting their assets', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'downloader-legacy-release-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const root = path.join(folder, 'Releases');
+  const staging = path.join(folder, 'stage');
+  await fs.mkdir(root);
+  await fs.mkdir(staging);
+  await fs.writeFile(path.join(staging, 'release.json'), JSON.stringify({ id: 436127025 }));
+  const oldFile = path.join(root, 'release-436127025.zip');
+  await zipDirectory(staging, oldFile);
+  const original = await fs.readFile(oldFile);
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url.pathname, '/repos/Owner/Repo/releases');
+    return Response.json([{ id: 436127025, tag_name: 'v1.2.3' }]);
+  });
+  assert.deepEqual(await saveReleases({ owner: 'Owner', repo: 'Repo' }, folder, folder, '', () => {}),
+    { releases: 0, skippedReleases: 1, assets: 0 });
+  assert.deepEqual(await fs.readdir(root), ['v1.2.3.zip']);
+  assert.deepEqual(await fs.readFile(path.join(root, 'v1.2.3.zip')), original);
 });

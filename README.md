@@ -15,7 +15,7 @@ The artifact becomes available after a successful run on a self-hosted Windows x
 1. Enter a GitHub repository URL or `owner/repo`. Select up to 100 repositories per batch using the previous-repositories checkboxes.
 2. For a private repository, enter a token with read access. A fine-grained token needs access to the repository and **Contents: Read** permission. Public repositories work with the field blank and **Use saved token** unchecked.
 3. To share a token between machines, click **Save shared token**. **Clear saved token** deletes the shared token for every machine using that copy of the app.
-4. The default destination is the `Downloads` folder beside the executable. Use **Browse** to select another local NTFS folder if needed, then click **Create selected ZIP archives**. The app archives repositories in sequence. **Cancel** stops the current archive and skips the rest of the batch. **Open folder** opens the destination after a ZIP is saved.
+4. The default destination is the `Downloads` folder beside the executable. Use **Browse** to select another local NTFS folder if needed, or **Use default** to return to the folder beside the executable, then click **Create selected ZIP archives**. The app archives repositories in sequence. **Cancel** stops the current archive and skips the rest of the batch. **Open folder** opens the destination after a ZIP is saved.
 
 Each repository has an `owner_repo` folder inside the destination. Repository ZIPs use GitHub's repository spelling and local time, such as `rickevans86_Github_Downloader(20261124-1430).zip`. If that filename already exists, keep the existing archive and retry in a different minute or choose another folder. The destination must support hard links so a completed ZIP can be published without overwriting an existing file. Large backups need space for staging in the system temporary directory and for the ZIP in the destination.
 
@@ -42,7 +42,7 @@ The build produces an NSIS installer and a portable executable in `dist/`. The G
 
 ## Release ZIPs
 
-Each release is saved as `Downloads/owner_repo/Releases/release-<release-id>.zip` (or under the destination you select with **Browse**). Each ZIP contains the release and asset metadata and the attached files visible to your credentials. Later backups add new release IDs and skip existing ZIPs. To capture edits or replacement assets for a saved release, move its ZIP out of that folder and back up again. The first run with this layout saves visible releases separately from any older combined backups.
+Each release is saved as `Downloads/owner_repo/Releases/<version-tag>.zip` (or under the destination you select with **Browse**). Each ZIP contains the release and asset metadata and the attached files visible to your credentials. Later backups add new release IDs and skip existing ZIPs. On the next backup, existing ID-named ZIPs for visible releases are renamed using their version tags without redownloading. Tags that collide after Windows filename sanitisation get an ID suffix. To capture edits or replacement assets for a saved release, move its ZIP out of that folder and back up again. The first run with this layout saves visible releases separately from any older combined backups.
 
 ## Shared settings
 

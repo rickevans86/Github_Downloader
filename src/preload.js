@@ -1,6 +1,7 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('downloader', {
+  resetFolder: () => ipcRenderer.invoke('reset-folder'),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
   loadPreferences: () => ipcRenderer.invoke('load-preferences'),
   saveToken: token => ipcRenderer.invoke('save-token', token),

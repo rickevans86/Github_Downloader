@@ -92,6 +92,10 @@ handle('choose-folder', async () => {
   await preferences.update(prefs => { prefs.folder = folder; });
   return folder;
 });
+handle('reset-folder', async () => {
+  const prefs = await preferences.update(value => { delete value.folder; });
+  return downloadFolder(prefs);
+});
 handle('open-folder', async () => {
   const folder = completedFolder;
   const stat = folder && await fs.stat(folder).catch(() => null);
