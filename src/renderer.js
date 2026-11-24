@@ -148,19 +148,21 @@
       const { results, cancelled } = await downloader.archiveMany({
         repos, token: $('token').value, useSavedToken: $('use-saved').checked
       });
-      const saved = results.filter(result => result.ok);
+      const completed = results.filter(result => result.ok);
+      const saved = completed.filter(result => !result.skipped);
+      const unchanged = completed.length - saved.length;
       const errors = results.flatMap(result => {
         const message = result.ok ? result.warning : result.error;
         return message ? [`${result.repo}: ${message}`] : [];
       });
-      const newReleases = saved.reduce((total, result) => total + result.releases, 0);
-      const skippedReleases = saved.reduce((total, result) => total + result.skippedReleases, 0);
+      const newReleases = completed.reduce((total, result) => total + result.releases, 0);
+      const skippedReleases = completed.reduce((total, result) => total + result.skippedReleases, 0);
       $('result').textContent = `${saved.length} repository ZIP(s) saved. ${saved.map(result => result.filename).join(', ')} ` +
-        `Release ZIPs: ${newReleases} new, ${skippedReleases} already saved.`;
+        `${unchanged} unchanged. Release ZIPs: ${newReleases} new, ${skippedReleases} already saved.`;
       $('error').textContent = errors.join('\n');
       $('stage').textContent = cancelled ? 'Cancelled' : errors.length ? 'Completed with errors' : 'Complete';
       $('detail').textContent = '';
-      $('open').hidden = saved.length === 0;
+      $('open').hidden = completed.length === 0;
       try {
         history = (await downloader.loadPreferences()).repos;
         renderHistory();

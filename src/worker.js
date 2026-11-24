@@ -3,6 +3,8 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
+const { createHash } = require('node:crypto');
+const { openPromise } = require('yauzl');
 const { spawn } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
 const { Readable } = require('node:stream');
@@ -35,12 +37,12 @@ function gitFailureHint(stderr, operation) {
     return 'Git could not create a working file. Check Windows path restrictions and available disk space.';
   }
   if (/no space left|disk full|not enough space/i.test(stderr)) return 'Free disk space in the Windows temporary directory and retry.';
-  return operation === 'fetch the repository history'
+  return ['fetch the repository history', 'check repository refs'].includes(operation)
     ? 'Check the GitHub token, network connection and Git for Windows settings.'
     : 'Check the Windows temporary folder permissions, available space and Git for Windows settings.';
 }
 
-function git(args, cwd, token, report, signal, operation) {
+function git(args, cwd, token, report, signal, operation, captureOutput = false) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never',
       GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : os.devNull, GIT_LFS_SKIP_SMUDGE: '1' };
@@ -57,8 +59,11 @@ function git(args, cwd, token, report, signal, operation) {
     const child = spawn('git', [
       '-c', 'http.followRedirects=false', '-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=90', ...args
     ], {
-      cwd, env, signal, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe']
+      cwd, env, signal, windowsHide: true, stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', 'pipe']
     });
+    const output = [];
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', chunk => output.push(chunk));
     let spawnError;
     let stderr = '';
     child.stderr.setEncoding('utf8');
@@ -74,7 +79,7 @@ function git(args, cwd, token, report, signal, operation) {
       if (code !== 0) return reject(new Error(
         `Git could not ${operation} (exit ${code}). ${gitFailureHint(stderr, operation)}`
       ));
-      resolve();
+      resolve(output.join(''));
     });
   });
 }
@@ -159,8 +164,8 @@ async function saveAsset(owner, repo, asset, folder, token, signal) {
   }
 }
 
-async function zipDirectory(source, output, signal) {
-  const archive = new ZipArchive({ forceZip64: true, zlib: { level: 6 } });
+async function zipDirectory(source, output, signal, comment) {
+  const archive = new ZipArchive({ forceZip64: true, zlib: { level: 6 }, comment });
   archive.on('warning', error => archive.destroy(error));
   const writing = pipeline(archive, fs.createWriteStream(output, { flags: 'wx' }), { signal });
   try {
@@ -193,11 +198,11 @@ async function ensureDestination(folder) {
   }
 }
 
-async function publishZip(source, output, signal) {
+async function publishZip(source, output, signal, comment) {
   const pending = await fsp.mkdtemp(path.join(path.dirname(output), '.github-downloader-'));
   try {
     const stagedZip = path.join(pending, 'archive.part');
-    await zipDirectory(source, stagedZip, signal);
+    await zipDirectory(source, stagedZip, signal, comment);
     signal?.throwIfAborted();
     try {
       await fsp.link(stagedZip, output);
@@ -280,6 +285,28 @@ async function saveReleases({ owner, repo }, folder, temp, token, report, signal
   return counts;
 }
 
+function repositoryFingerprint(metadata, refs) {
+  const sortedRefs = refs.split(/\r?\n/).filter(Boolean).sort();
+  const hash = createHash('sha256');
+  hash.update(JSON.stringify([metadata.id, metadata.default_branch, sortedRefs]));
+  return `repository-state-v1:${hash.digest('hex')}`;
+}
+
+async function lastRepositoryFingerprint(folder, repositoryName) {
+  const latest = (await fsp.readdir(folder, { withFileTypes: true }))
+    .filter(entry => entry.isFile() && entry.name.startsWith(repositoryName) &&
+      /^\(\d{8}-\d{4}\)\.zip$/.test(entry.name.slice(repositoryName.length)))
+    .map(entry => entry.name).sort().at(-1);
+  if (!latest) return null;
+  const zip = await openPromise(path.join(folder, latest)).catch(() => null);
+  if (!zip) return null;
+  try {
+    return /^repository-state-v1:[0-9a-f]{64}$/.test(zip.comment) ? zip.comment : null;
+  } finally {
+    zip.close();
+  }
+}
+
 async function runArchive(input, report, signal) {
   const { owner, repo } = parseRepo(input?.repo);
   const token = (input?.token ?? '').trim();
@@ -302,6 +329,17 @@ async function runArchive(input, report, signal) {
     const repositoryName = `${canonical.owner}_${canonical.repo}`;
     const repositoryFolder = path.join(folder, repositoryName.replace(/\.+$/, dots => '%2E'.repeat(dots.length)));
     await ensureDestination(repositoryFolder);
+    const lastFingerprint = await lastRepositoryFingerprint(repositoryFolder, repositoryName);
+    if (lastFingerprint) {
+      report({ stage: 'History', detail: 'Checking Git refs for changes...' });
+      const refs = await git(['ls-remote', '--refs', remote], temp, token, () => {}, signal,
+        'check repository refs', true);
+      if (repositoryFingerprint(metadata, refs) === lastFingerprint) {
+        const releaseCounts = await saveReleases(canonical, repositoryFolder, temp, token, report, signal);
+        report({ stage: 'Complete', detail: 'Repository unchanged. Skipped the repository ZIP.' });
+        return { skipped: true, folder: repositoryFolder, ...releaseCounts };
+      }
+    }
     filename = `${repositoryName}(${stamp(startTime)}).zip`;
     output = path.join(repositoryFolder, filename);
     if (await fsp.stat(output).catch(error => {
@@ -311,6 +349,8 @@ async function runArchive(input, report, signal) {
     report({ stage: 'History', detail: 'Cloning the Git mirror...' });
     await git(['clone', '--mirror', '--progress', remote, mirror], temp, token,
       detail => report({ stage: 'History', detail }), signal, 'fetch the repository history');
+    const mirrorRefs = await git(['--git-dir=' + mirror, 'for-each-ref', '--format=%(objectname)%09%(refname)'],
+      temp, '', () => {}, signal, 'read the mirror refs', true);
     report({ stage: 'Source', detail: 'Checking out the default branch from the mirror...' });
     await git(['clone', '--shared', '-c', 'core.symlinks=false', '-c', 'core.protectNTFS=true', mirror, source],
       temp, '', detail => report({ stage: 'Source', detail }), signal, 'check out the working files');
@@ -327,7 +367,7 @@ async function runArchive(input, report, signal) {
       'GitHub Actions artifacts, packages, wikis and deleted releases are not included.'
     ].join('\n'));
     report({ stage: 'ZIP', detail: 'Compressing archive...' });
-    await publishZip(stage, output, signal);
+    await publishZip(stage, output, signal, repositoryFingerprint(metadata, mirrorRefs));
     report({ stage: 'Complete', detail: filename });
     return { filename, output, folder: repositoryFolder, ...releaseCounts };
   } finally {

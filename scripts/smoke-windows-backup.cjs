@@ -26,7 +26,11 @@ async function main() {
     assert.ok(![...names].some(name => name.startsWith('releases/')));
     assert.ok(names.has('source/package.json'));
     assert.ok(names.has('git-mirror.git/HEAD'));
-    console.log('Authorized repository backup contains the working files and Git mirror.');
+    const again = await runArchive({ repo, token, folder: path.join(folder, 'New destination') }, () => {});
+    assert.equal(again.skipped, true, 'An unchanged repository is skipped');
+    assert.equal(again.output, undefined);
+    assert.deepEqual((await fs.readdir(result.folder)).filter(name => name.endsWith('.zip')), [result.filename]);
+    console.log('Authorized repository backup contains the working files and Git mirror. An unchanged repeat was skipped.');
   } finally {
     await fs.rm(folder, { recursive: true, force: true, maxRetries: 5 });
   }

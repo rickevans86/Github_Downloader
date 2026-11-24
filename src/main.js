@@ -191,7 +191,7 @@ handle('archive-many', async (input, sender) => {
       try {
         await rememberRepo(repo);
       } catch {
-        entry.warning = 'Archive saved, but the shared repository list could not be updated.';
+        entry.warning = 'Backup finished, but the shared repository list could not be updated.';
       }
     }
     return { results, cancelled: controller.signal.aborted };
