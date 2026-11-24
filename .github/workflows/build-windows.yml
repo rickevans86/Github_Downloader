@@ -12,7 +12,7 @@ jobs:
         with:
           name: Github-Downloader-Windows
           github-token: ${{ github.token }}
-          run-id: 45371151760
+          run-id: 45371574343
       - uses: actions/github-script@v8
         with:
           script: |
@@ -22,10 +22,10 @@ jobs:
             const release_id = 456578784;
             const { data: release } = await github.rest.repos.getRelease({ owner, repo, release_id });
             if (!release.draft || release.tag_name !== 'v1.2.0' ||
-                release.target_commitish !== '6a99df3da832a5a3bf2d6513bc95be4a2371897b') {
+                release.target_commitish !== '52db05365d3572acddb8028bb4d4adf3a418b2b7') {
               throw new Error('Expected the v1.2.0 draft for the verified main commit.');
             }
-            const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: 45371151760 });
+            const { data: run } = await github.rest.actions.getWorkflowRun({ owner, repo, run_id: 45371574343 });
             if (run.conclusion !== 'success' || run.head_branch !== 'main' ||
                 run.head_sha !== release.target_commitish) {
               throw new Error('Expected a successful Windows build of the release commit on main.');
