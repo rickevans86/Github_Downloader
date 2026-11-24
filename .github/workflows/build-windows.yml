@@ -41,6 +41,9 @@ jobs:
           BACKUP_TEST_TOKEN: ${{ github.token }}
         run: node scripts/smoke-windows-backup.cjs
 
+      - name: Verify RoCs-PC Windows archive
+        run: node scripts/verify-rocs-windows.cjs
+
       - name: Build Windows installer and portable executable
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
