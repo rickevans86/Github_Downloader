@@ -13,7 +13,7 @@ async function main() {
   delete process.env.BACKUP_TEST_TOKEN;
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'gh-downloader-backup-'));
   try {
-    const result = await runArchive({ repo, token, folder }, ({ stage }) => console.log(stage));
+    const result = await runArchive({ repo, token, folder: path.join(folder, 'New destination') }, ({ stage }) => console.log(stage));
     const zip = await openPromise(result.output);
     const names = new Set();
     try {

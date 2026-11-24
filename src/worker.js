@@ -170,14 +170,33 @@ async function zipDirectory(source, output, signal) {
   }
 }
 
+async function ensureDestination(folder) {
+  if (!path.isAbsolute(folder)) throw new Error('Choose a valid ZIP destination with Browse.');
+  try {
+    if ((await fsp.stat(folder)).isDirectory()) return;
+    throw new Error('The ZIP destination is a file. Choose a folder with Browse.');
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      if (['EACCES', 'EPERM', 'ENOTDIR'].includes(error.code)) {
+        throw new Error('The ZIP destination is inaccessible. Choose an available folder with Browse.');
+      }
+      throw error;
+    }
+  }
+  try {
+    await fsp.mkdir(folder);
+  } catch (error) {
+    if (error.code === 'EEXIST' && (await fsp.stat(folder).catch(() => null))?.isDirectory()) return;
+    throw new Error('Could not create the ZIP destination. Check that its parent folder is accessible or choose an existing folder with Browse.');
+  }
+}
+
 async function runArchive(input, report, signal) {
   const { owner, repo } = parseRepo(input?.repo);
   const token = (input?.token ?? '').trim();
   if (!/^[!-~]{0,4096}$/.test(token)) throw new Error('Invalid GitHub token format.');
   const folder = String(input?.folder || '');
-  if (!folder || !path.isAbsolute(folder)) throw new Error('Choose a valid destination folder.');
-  const info = await fsp.stat(folder).catch(() => null);
-  if (!info?.isDirectory()) throw new Error('Destination folder does not exist.');
+  await ensureDestination(folder);
   const startTime = new Date();
   let filename;
   let output;

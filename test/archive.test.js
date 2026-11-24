@@ -91,3 +91,23 @@ test('cancellation propagates without publishing a ZIP', async t => {
   await assert.rejects(runArchive({ repo: 'Owner/Repo', folder }, () => {}, controller.signal), /Download cancelled/);
   assert.deepEqual(await fs.readdir(folder), []);
 });
+
+test('creates a missing destination under an existing parent', async t => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'downloader-test-'));
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  const folder = path.join(parent, 'Downloads');
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 401 }));
+  await assert.rejects(runArchive({ repo: 'Owner/Repo', folder }, () => {}), /rejected the token/);
+  assert.ok((await fs.stat(folder)).isDirectory());
+});
+
+test('reports a missing destination parent and a file in place of a folder', async t => {
+  const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'downloader-test-'));
+  t.after(() => fs.rm(parent, { recursive: true, force: true }));
+  const file = path.join(parent, 'file.txt');
+  await fs.writeFile(file, 'original');
+  await assert.rejects(runArchive({ repo: 'Owner/Repo', folder: file }, () => {}), /destination is a file/);
+  const absent = path.join(parent, 'missing parent', 'Downloads');
+  await assert.rejects(runArchive({ repo: 'Owner/Repo', folder: absent }, () => {}), /choose an existing folder with Browse/);
+  assert.deepEqual(await fs.readdir(parent), ['file.txt']);
+});
