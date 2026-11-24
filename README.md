@@ -4,9 +4,8 @@ GitHub Downloader archives GitHub repositories into timestamped ZIPs on Windows.
 
 ## Install on Windows
 
-1. Install [Git for Windows](https://gitforwindows.org/) and verify that `git --version` works in a new PowerShell window.
-2. Open a successful **Build Windows Electron App** run in [GitHub Actions](https://github.com/rickevans86/Github_Downloader/actions/workflows/build-windows.yml). Sign in to GitHub with access to the repository.
-3. Download the **Github-Downloader-Windows** artifact and extract it. Run the **Setup** executable to install the app or run the **Portable** executable directly. Both are unsigned x64 Windows builds. Node.js is required only for development.
+1. Open a successful **Build Windows Electron App** run in [GitHub Actions](https://github.com/rickevans86/Github_Downloader/actions/workflows/build-windows.yml). Sign in to GitHub with access to the repository.
+2. Download the **Github-Downloader-Windows** artifact and extract it. Run the **Setup** executable to install the app or run the **Portable** executable directly. Both are unsigned x64 Windows builds and include Git for Windows. Node.js and a system Git installation are used for development.
 
 The artifact becomes available after a successful run on a self-hosted Windows x64 runner and is retained for 30 days.
 
@@ -59,3 +58,7 @@ Turn on **Start LAN server** while the app is open. Open the shown address on an
 ## Scheduled backups
 
 Enable **Run a daily backup**, choose a local time and click **Save schedule**. The schedule is saved on this computer. The app backs up the shared repository list using its saved token, if present, and downloads latest releases only. Leave the app open at the scheduled time. If a backup is already running, the scheduled one waits until it finishes. Opening the app after the scheduled time schedules the next daily run.
+
+## Bundled Git for Windows
+
+Windows builds include the unmodified Git for Windows MinGit distribution and its third-party notices under `resources/git`. The build script pins and verifies the official archive before packaging. See the bundled `LICENSE.txt`, the component licenses, and `THIRD_PARTY_SOURCES.txt` for [Git source code](https://github.com/git-for-windows/git/tree/v2.56.1.windows.1) and [build and dependency sources](https://github.com/git-for-windows/build-extra).

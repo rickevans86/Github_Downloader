@@ -1,11 +1,12 @@
 {
   "name": "github-downloader",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Archive GitHub repositories, history, releases and release assets into a timestamped ZIP",
   "main": "src/main.js",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "prebuild:win": "node scripts/prepare-mingit.cjs",
     "build:win": "electron-builder --win nsis portable --publish never",
     "test": "node --test"
   },
@@ -29,6 +30,12 @@
       "package.json"
     ],
     "win": {
+      "extraResources": [
+        {
+          "from": "vendor/git",
+          "to": "git"
+        }
+      ],
       "target": [
         "nsis",
         "portable"

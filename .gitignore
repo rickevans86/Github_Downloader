@@ -7,3 +7,4 @@ github-token.txt
 repositories.json
 repositories.json.lock/
 .settings-*/
+/vendor/

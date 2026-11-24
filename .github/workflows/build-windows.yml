@@ -8,6 +8,7 @@ on:
       - 'src/**'
       - 'test/**'
       - 'scripts/smoke-windows*.cjs'
+      - 'scripts/prepare-mingit.cjs'
       - 'package.json'
       - 'package-lock.json'
   workflow_dispatch:

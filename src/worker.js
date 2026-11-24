@@ -56,7 +56,9 @@ function git(args, cwd, token, report, signal, operation, captureOutput = false)
       env.GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader';
       env.GIT_CONFIG_VALUE_0 = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
     }
-    const child = spawn('git', [
+    const bundledGit = process.platform === 'win32' && process.resourcesPath && !process.defaultApp;
+    const gitExecutable = bundledGit ? path.join(process.resourcesPath, 'git', 'cmd', 'git.exe') : 'git';
+    const child = spawn(gitExecutable, [
       '-c', 'http.followRedirects=false', '-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=90', ...args
     ], {
       cwd, env, signal, windowsHide: true, stdio: ['ignore', captureOutput ? 'pipe' : 'ignore', 'pipe']
@@ -75,7 +77,9 @@ function git(args, cwd, token, report, signal, operation, captureOutput = false)
     child.on('error', error => { spawnError = error; });
     child.on('close', code => {
       if (signal?.aborted) return reject(signal.reason);
-      if (spawnError) return reject(new Error('Cannot start Git. Install Git for Windows and ensure git is on PATH.'));
+      if (spawnError) return reject(new Error(bundledGit
+        ? 'Could not start the bundled Git executable. Re-extract or reinstall GitHub Downloader.'
+        : 'Cannot start Git. Install Git and ensure it is on PATH for development.'));
       if (code !== 0) return reject(new Error(
         `Git could not ${operation} (exit ${code}). ${gitFailureHint(stderr, operation)}`
       ));
