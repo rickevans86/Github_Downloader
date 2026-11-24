@@ -1,57 +1,180 @@
 'use strict';
-const $ = id => document.getElementById(id);
-let busy = false, history = [];
-const checked = () => [...document.querySelectorAll('.repo-check:checked')].map(el => el.value);
-function renderHistory() {
-  $('history').replaceChildren();
-  if (!history.length) { $('history').textContent = 'No previous repositories yet.'; return; }
-  for (const repo of history) {
-    const label = document.createElement('label');
-    const box = document.createElement('input'); box.type='checkbox'; box.className='repo-check'; box.value=repo;
-    label.append(box, document.createTextNode(repo)); $('history').append(label);
+
+(() => {
+  const $ = id => document.getElementById(id);
+  const downloader = window.downloader;
+  let busy = false;
+  let addingRepo = false;
+  let history = [];
+  const checked = () => [...document.querySelectorAll('.repo-check:checked')].map(el => el.value);
+
+  function renderHistory() {
+    const selected = new Set(checked().map(repo => repo.toLowerCase()));
+    $('history').replaceChildren();
+    if (!history.length) {
+      $('history').textContent = 'No repositories in the list yet.';
+      return;
+    }
+    for (const repo of history) {
+      const label = document.createElement('label');
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.className = 'repo-check';
+      box.value = repo;
+      box.checked = selected.has(repo.toLowerCase());
+      label.append(box, document.createTextNode(`https://github.com/${repo}`));
+      $('history').append(label);
+    }
   }
-}
-window.downloader.loadPreferences().then(prefs => {
-  history = prefs.repos; $('folder').value = prefs.folder;
-  $('token').value = prefs.token; $('remember').checked = !!prefs.token;
-  renderHistory();
-}).catch(e => { $('error').textContent = e.message; });
-$('browse').addEventListener('click', async () => {
-  const folder = await window.downloader.chooseFolder();
-  if (folder) { $('folder').value = folder; await window.downloader.saveFolder(folder); }
-});
-$('save-token').addEventListener('click', async () => {
-  try {
-    await window.downloader.saveToken($('remember').checked ? $('token').value : '');
-    $('detail').textContent = $('remember').checked ? 'Token saved securely.' : 'Saved token cleared.';
-    $('error').textContent = '';
-  } catch(e) { $('error').textContent = e.message; }
-});
-$('select-all').addEventListener('click', () => document.querySelectorAll('.repo-check').forEach(el => el.checked=true));
-$('clear-selection').addEventListener('click', () => document.querySelectorAll('.repo-check').forEach(el => el.checked=false));
-$('remove-selected').addEventListener('click', async () => {
-  if (busy) return;
-  try { history = await window.downloader.removeRepos(checked()); renderHistory(); }
-  catch(e) { $('error').textContent = e.message; }
-});
-window.downloader.onProgress(({stage,detail}) => { $('stage').textContent = stage; $('detail').textContent = detail; });
-$('start').addEventListener('click', async () => {
-  if (busy) return;
-  const repos = checked();
-  if ($('repo').value.trim()) repos.push($('repo').value.trim());
-  if (!repos.length) { $('error').textContent = 'Enter a repository URL or select a previous repository.'; return; }
-  busy = true; $('start').disabled=true; $('browse').disabled=true; $('open').hidden=true;
-  $('result').textContent=''; $('error').textContent=''; $('stage').textContent='Starting';
-  try {
-    const results = await window.downloader.archiveMany({repos,token:$('token').value,folder:$('folder').value});
-    const good = results.filter(r=>r.ok), bad = results.filter(r=>!r.ok);
-    $('result').textContent = `${good.length} archive(s) saved. ${good.map(r=>r.filename).join(', ')}`;
-    if (bad.length) $('error').textContent = bad.map(r=>`${r.repo}: ${r.error}`).join(' | ');
-    $('stage').textContent = bad.length ? 'Completed with errors' : 'Complete';
-    $('open').hidden = good.length === 0;
-    history = (await window.downloader.loadPreferences()).repos;
+
+  function showError(error) {
+    $('error').textContent = error.message;
+  }
+
+  async function loadPreferences() {
+    const prefs = await downloader.loadPreferences();
+    history = prefs.repos;
+    $('folder').value = prefs.folder;
+    $('use-saved').checked = prefs.savedToken;
+    $('use-saved').disabled = !prefs.savedToken;
+    $('clear-token').disabled = !prefs.savedToken;
     renderHistory();
-  } catch(e) { $('stage').textContent='Failed'; $('error').textContent=e.message || String(e); }
-  finally { busy=false; $('start').disabled=false; $('browse').disabled=false; }
-});
-$('open').addEventListener('click', () => window.downloader.openFolder($('folder').value));
+  }
+
+  function setBusy(value) {
+    busy = value;
+    $('start').disabled = value;
+    $('add-repo').disabled = value || addingRepo;
+    $('browse').disabled = value;
+    $('reset-folder').disabled = value;
+    $('remove-selected').disabled = value;
+    $('cancel').hidden = !value;
+    $('progress').hidden = !value;
+  }
+
+  loadPreferences().catch(showError).finally(() => {
+    $('start').disabled = false;
+    $('add-repo').disabled = false;
+  });
+  $('add-repo').addEventListener('click', async () => {
+    if (busy || addingRepo) return;
+    const input = $('repo');
+    const value = input.value;
+    if (!value.trim()) {
+      showError(new Error('Enter a GitHub repository URL to add it to the list.'));
+      input.focus();
+      return;
+    }
+    addingRepo = true;
+    $('start').disabled = true;
+    $('add-repo').disabled = true;
+    $('error').textContent = '';
+    try {
+      history = await downloader.addRepo(value);
+      renderHistory();
+      if (input.value === value) input.value = '';
+      if (!busy) $('detail').textContent = `Saved ${history[0]} to the list.`;
+    } catch (error) {
+      showError(error);
+    } finally {
+      addingRepo = false;
+      $('start').disabled = busy;
+      $('add-repo').disabled = busy;
+    }
+  });
+  $('browse').addEventListener('click', async () => {
+    $('browse').disabled = true;
+    try {
+      const folder = await downloader.chooseFolder();
+      if (folder) $('folder').value = folder;
+    } catch (error) { showError(error); }
+    finally { $('browse').disabled = busy; }
+  });
+  $('reset-folder').addEventListener('click', async () => {
+    $('reset-folder').disabled = true;
+    try {
+      $('folder').value = await downloader.resetFolder();
+      $('error').textContent = '';
+    } catch (error) { showError(error); }
+    finally { $('reset-folder').disabled = busy; }
+  });
+  $('save-token').addEventListener('click', async () => {
+    try {
+      await downloader.saveToken($('token').value);
+      await loadPreferences();
+      $('token').value = '';
+      $('detail').textContent = 'Shared token saved beside the app.';
+      $('error').textContent = '';
+    } catch (error) { showError(error); }
+  });
+  $('clear-token').addEventListener('click', async () => {
+    try {
+      await downloader.clearToken();
+      await loadPreferences();
+      $('token').value = '';
+      $('detail').textContent = 'Saved token cleared.';
+      $('error').textContent = '';
+    } catch (error) { showError(error); }
+  });
+  $('select-all').addEventListener('click', () => document.querySelectorAll('.repo-check').forEach(el => { el.checked = true; }));
+  $('clear-selection').addEventListener('click', () => document.querySelectorAll('.repo-check').forEach(el => { el.checked = false; }));
+  $('remove-selected').addEventListener('click', async () => {
+    if (busy) return;
+    try {
+      history = await downloader.removeRepos(checked());
+      renderHistory();
+    } catch (error) { showError(error); }
+  });
+  downloader.onProgress(({ stage, detail }) => {
+    $('stage').textContent = stage;
+    $('detail').textContent = detail;
+  });
+  $('cancel').addEventListener('click', () => downloader.cancel().catch(showError));
+  $('start').addEventListener('click', async () => {
+    if (busy) return;
+    const repos = checked();
+    if ($('repo').value.trim()) repos.push($('repo').value.trim());
+    if (!repos.length) {
+      $('error').textContent = 'Enter a repository URL or select a repository from the list.';
+      return;
+    }
+    setBusy(true);
+    $('open').hidden = true;
+    $('result').textContent = '';
+    $('error').textContent = '';
+    $('stage').textContent = 'Starting';
+    $('detail').textContent = '';
+    try {
+      const { results, cancelled } = await downloader.archiveMany({
+        repos, token: $('token').value, useSavedToken: $('use-saved').checked
+      });
+      const completed = results.filter(result => result.ok);
+      const saved = completed.filter(result => !result.skipped);
+      const unchanged = completed.length - saved.length;
+      const errors = results.flatMap(result => {
+        const message = result.ok ? result.warning : result.error;
+        return message ? [`${result.repo}: ${message}`] : [];
+      });
+      const newReleases = completed.reduce((total, result) => total + result.releases, 0);
+      const skippedReleases = completed.reduce((total, result) => total + result.skippedReleases, 0);
+      $('result').textContent = `${saved.length} repository ZIP(s) saved. ${saved.map(result => result.filename).join(', ')} ` +
+        `${unchanged} unchanged. Release ZIPs: ${newReleases} new, ${skippedReleases} already saved.`;
+      $('error').textContent = errors.join('\n');
+      $('stage').textContent = cancelled ? 'Cancelled' : errors.length ? 'Completed with errors' : 'Complete';
+      $('detail').textContent = '';
+      $('open').hidden = completed.length === 0;
+      try {
+        history = (await downloader.loadPreferences()).repos;
+        renderHistory();
+      } catch (error) {
+        $('error').textContent = [...errors, error.message].join('\n');
+      }
+    } catch (error) {
+      $('stage').textContent = 'Failed';
+      showError(error);
+    } finally {
+      setBusy(false);
+    }
+  });
+  $('open').addEventListener('click', () => downloader.openFolder().catch(showError));
+})();
