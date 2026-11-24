@@ -168,7 +168,7 @@ handle('archive-many', async (input, sender) => {
         results.push({ repo, ok: false, error: error.message });
         continue;
       }
-      completedFolder = result.folder;
+      completedFolder = repos.length === 1 ? result.folder : folder;
       const entry = { repo, ok: true, ...result };
       results.push(entry);
       try {

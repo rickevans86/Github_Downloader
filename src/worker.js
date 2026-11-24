@@ -191,6 +191,72 @@ async function ensureDestination(folder) {
   }
 }
 
+async function publishZip(source, output, signal, allowExisting = false) {
+  const pending = await fsp.mkdtemp(path.join(path.dirname(output), '.github-downloader-'));
+  try {
+    const stagedZip = path.join(pending, 'archive.part');
+    await zipDirectory(source, stagedZip, signal);
+    signal?.throwIfAborted();
+    try {
+      await fsp.link(stagedZip, output);
+      return true;
+    } catch (error) {
+      if (error.code === 'EEXIST') {
+        if (allowExisting && (await fsp.lstat(output)).isFile()) return false;
+        throw new Error(`File already exists: ${path.basename(output)}.`);
+      }
+      if (['EPERM', 'ENOTSUP', 'EXDEV', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code)) {
+        throw new Error('Destination must support hard links for safe archive publication. Choose a local NTFS folder.');
+      }
+      throw error;
+    }
+  } finally {
+    await fsp.rm(pending, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+async function saveReleases({ owner, repo }, folder, temp, token, report, signal) {
+  report({ stage: 'Releases', detail: 'Checking for releases to save...' });
+  const endpoint = `/repos/${owner}/${repo}/releases`;
+  const releases = await listAll(endpoint, token, signal);
+  const counts = { releases: 0, skippedReleases: 0, assets: 0 };
+  const root = path.join(folder, 'Releases');
+  await ensureDestination(root);
+  for (const [index, release] of releases.entries()) {
+    signal?.throwIfAborted();
+    const id = githubId(release.id);
+    const output = path.join(root, `release-${id}.zip`);
+    const existing = await fsp.lstat(output).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (existing) {
+      if (!existing.isFile()) throw new Error(`Release ZIP path is occupied: ${output}`);
+      counts.skippedReleases++;
+      continue;
+    }
+
+    const stage = await fsp.mkdtemp(path.join(temp, 'release-'));
+    try {
+      const assets = await listAll(`${endpoint}/${id}/assets`, token, signal);
+      await fsp.writeFile(path.join(stage, 'release.json'), JSON.stringify(release, null, 2));
+      await fsp.writeFile(path.join(stage, 'assets.json'), JSON.stringify(assets, null, 2));
+      for (const [assetIndex, asset] of assets.entries()) {
+        report({ stage: 'Releases', detail: `Release ${index + 1}/${releases.length}: asset ${assetIndex + 1}/${assets.length} (${asset.name})` });
+        await saveAsset(owner, repo, asset, stage, token, signal);
+      }
+      if (await publishZip(stage, output, signal, true)) {
+        counts.releases++;
+        counts.assets += assets.length;
+      } else {
+        counts.skippedReleases++;
+      }
+    } finally {
+      await fsp.rm(stage, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+  return counts;
+}
+
 async function runArchive(input, report, signal) {
   const { owner, repo } = parseRepo(input?.repo);
   const token = (input?.token ?? '').trim();
@@ -200,7 +266,6 @@ async function runArchive(input, report, signal) {
   const startTime = new Date();
   let filename;
   let output;
-  let pending;
   const temp = await fsp.mkdtemp(path.join(os.tmpdir(), 'github-downloader-'));
   const stage = path.join(temp, 'archive');
   try {
@@ -211,8 +276,11 @@ async function runArchive(input, report, signal) {
     const remote = `https://github.com/${canonical.owner}/${canonical.repo}.git`;
     const mirror = path.join(stage, 'git-mirror.git');
     const source = path.join(stage, 'source');
-    filename = `${canonical.owner}_${canonical.repo}(${stamp(startTime)}).zip`;
-    output = path.join(folder, filename);
+    const repositoryName = `${canonical.owner}_${canonical.repo}`;
+    const repositoryFolder = path.join(folder, repositoryName.replace(/\.+$/, dots => '%2E'.repeat(dots.length)));
+    await ensureDestination(repositoryFolder);
+    filename = `${repositoryName}(${stamp(startTime)}).zip`;
+    output = path.join(repositoryFolder, filename);
     if (await fsp.stat(output).catch(error => {
       if (error.code !== 'ENOENT') throw error;
     })) throw new Error(`File already exists: ${filename}. Retry next minute or move the existing file.`);
@@ -224,55 +292,23 @@ async function runArchive(input, report, signal) {
     await git(['clone', '--shared', '-c', 'core.symlinks=false', '-c', 'core.protectNTFS=true', mirror, source],
       temp, '', detail => report({ stage: 'Source', detail }), signal, 'check out the working files');
     await fsp.rm(path.join(source, '.git'), { recursive: true, force: true });
-    report({ stage: 'Releases', detail: 'Finding all published GitHub releases...' });
-    const releases = await listAll(`/repos/${canonical.owner}/${canonical.repo}/releases`, token, signal);
-    const releaseRoot = path.join(stage, 'releases');
-    await fsp.mkdir(releaseRoot);
-    await fsp.writeFile(path.join(releaseRoot, 'index.json'), JSON.stringify(releases.map(release => release.id)));
-    let assetCount = 0;
-    for (let i = 0; i < releases.length; i++) {
-      signal?.throwIfAborted();
-      const release = releases[i];
-      const dir = path.join(releaseRoot, `${String(i+1).padStart(3,'0')}_${safeAssetName(release.tag_name || `release_${release.id}`)}`);
-      await fsp.mkdir(dir);
-      await fsp.writeFile(path.join(dir, 'release.json'), JSON.stringify(release, null, 2));
-      const assets = await listAll(`/repos/${canonical.owner}/${canonical.repo}/releases/${githubId(release.id)}/assets`, token, signal);
-      await fsp.writeFile(path.join(dir, 'assets.json'), JSON.stringify(assets, null, 2));
-      for (let j = 0; j < assets.length; j++) {
-        report({stage:'Releases',detail:`Release ${i+1}/${releases.length}: asset ${j+1}/${assets.length} (${assets[j].name})`});
-        await saveAsset(canonical.owner, canonical.repo, assets[j], dir, token, signal);
-        assetCount++;
-      }
-    }
+    const releaseCounts = await saveReleases(canonical, repositoryFolder, temp, token, report, signal);
     await fsp.writeFile(path.join(stage, 'repository.json'), JSON.stringify(metadata, null, 2));
     await fsp.writeFile(path.join(stage, 'ARCHIVE_INFO.txt'), [
       `Repository: ${owner}/${repo}`, `Archived at: ${startTime.toISOString()}`,
-      `Default branch: ${metadata.default_branch}`, `Releases: ${releases.length}`, `Release assets: ${assetCount}`,
+      `Default branch: ${metadata.default_branch}`,
       '', 'source/ contains the default branch working files.',
       'git-mirror.git/ contains all Git refs, branches, tags and full Git history.',
-      'releases/ contains release metadata and downloaded assets.',
+      'GitHub releases are saved as separate ZIPs in the destination Releases folder.',
       '', 'Git LFS objects and submodule contents are NOT included automatically.',
       'GitHub Actions artifacts, packages, wikis and deleted releases are not included.'
     ].join('\n'));
     report({ stage: 'ZIP', detail: 'Compressing archive...' });
-    pending = await fsp.mkdtemp(path.join(folder, '.github-downloader-'));
-    const stagedZip = path.join(pending, 'archive.part');
-    await zipDirectory(stage, stagedZip, signal);
-    signal?.throwIfAborted();
-    try {
-      await fsp.link(stagedZip, output);
-    } catch (error) {
-      if (error.code === 'EEXIST') throw new Error(`File already exists: ${filename}. Retry next minute or move the existing file.`);
-      if (['EPERM', 'ENOTSUP', 'EXDEV', 'EOPNOTSUPP', 'ENOSYS'].includes(error.code)) {
-        throw new Error('Destination must support hard links for safe archive publication. Choose a local NTFS folder.');
-      }
-      throw error;
-    }
+    await publishZip(stage, output, signal);
     report({ stage: 'Complete', detail: filename });
-    return { filename, output, folder, releases: releases.length, assets: assetCount };
+    return { filename, output, folder: repositoryFolder, ...releaseCounts };
   } finally {
     await fsp.rm(temp, { recursive: true, force: true }).catch(() => {});
-    if (pending) await fsp.rm(pending, { recursive: true, force: true }).catch(() => {});
   }
 }
-module.exports = { runArchive, parseRepo, stamp, listAll, zipDirectory };
+module.exports = { runArchive, parseRepo, stamp, listAll, zipDirectory, saveReleases };

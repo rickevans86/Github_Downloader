@@ -1,6 +1,6 @@
 # GitHub Downloader
 
-GitHub Downloader archives GitHub repositories into timestamped ZIPs on Windows. Each backup contains the default-branch working files, a bare Git mirror, and the releases and assets visible to the download credentials.
+GitHub Downloader archives GitHub repositories into timestamped ZIPs on Windows. Repository ZIPs contain the default-branch working files and a bare Git mirror. GitHub releases and their assets are saved in separate ZIPs.
 
 ## Install on Windows
 
@@ -17,13 +17,12 @@ The artifact becomes available after a successful run on a self-hosted Windows x
 3. To keep a token for future runs, click **Save token securely**. Windows protects it with Electron safeStorage. **Clear saved token** deletes it from the app's preferences.
 4. The default destination is the `Downloads` folder beside the executable. Use **Browse** to select another local NTFS folder if needed, then click **Create selected ZIP archives**. The app archives repositories in sequence. **Cancel** stops the current archive and skips the rest of the batch. **Open folder** opens the destination after a ZIP is saved.
 
-Archives use GitHub's repository spelling and local time, such as `rickevans86_Github_Downloader(20261124-1430).zip`. If that filename already exists, keep the existing archive and retry in a different minute or choose another folder. The destination must support hard links so a completed ZIP can be published without overwriting an existing file. Large backups need space for staging in the system temporary directory and for the ZIP in the destination.
+Each repository has an `owner_repo` folder inside the destination. Repository ZIPs use GitHub's repository spelling and local time, such as `rickevans86_Github_Downloader(20261124-1430).zip`. If that filename already exists, keep the existing archive and retry in a different minute or choose another folder. The destination must support hard links so a completed ZIP can be published without overwriting an existing file. Large backups need space for staging in the system temporary directory and for the ZIP in the destination.
 
 ## Archive contents
 
 - `source/` contains the default branch's working files. Symbolic links are represented as files containing their targets for Windows compatibility. Repositories with paths that Git for Windows cannot check out can fail to archive.
 - `git-mirror.git/` is a bare Git mirror with the refs advertised by GitHub, including branches, tags, and their reachable history. Use `git clone path/to/git-mirror.git` after extracting the archive to create a working copy.
-- `releases/` contains release and asset metadata and downloaded binary assets. An empty release index indicates that GitHub returned no releases. The archive includes assets attached to releases through the GitHub Releases API.
 - `repository.json` and `ARCHIVE_INFO.txt` describe the repository and archive.
 
 The ZIP is unencrypted. Git LFS content, submodule repositories, wikis, Actions artifacts, Packages, issues, pull request discussion, and attachments linked from Markdown are outside the backup. Git LFS pointer files and submodule references remain in the Git mirror. Deleted releases and refs unavailable to the authenticated user are outside the archive.
@@ -40,3 +39,7 @@ npm run build:win
 ```
 
 The build produces an NSIS installer and a portable executable in `dist/`. The GitHub workflow runs the same tests before packaging and checks for both executables before uploading the artifact.
+
+## Release ZIPs
+
+Each release is saved as `Downloads/owner_repo/Releases/release-<release-id>.zip` (or under the destination you select with **Browse**). Each ZIP contains the release and asset metadata and the attached files visible to your credentials. Later backups add new release IDs and skip existing ZIPs. To capture edits or replacement assets for a saved release, move its ZIP out of that folder and back up again. The first run with this layout saves visible releases separately from any older combined backups.

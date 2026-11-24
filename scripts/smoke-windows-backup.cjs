@@ -21,6 +21,9 @@ async function main() {
     } finally {
       zip.close();
     }
+    assert.equal(path.dirname(result.output), path.join(folder, 'New destination', repo.replace('/', '_')), 'Repository ZIP is in its repository folder');
+    assert.ok((await fs.stat(path.join(result.folder, 'Releases'))).isDirectory());
+    assert.ok(![...names].some(name => name.startsWith('releases/')));
     assert.ok(names.has('source/package.json'));
     assert.ok(names.has('git-mirror.git/HEAD'));
     console.log('Authorized repository backup contains the working files and Git mirror.');

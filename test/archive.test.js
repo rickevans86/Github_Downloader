@@ -74,10 +74,12 @@ test('same-minute filename collision preserves the existing archive', async t =>
   t.mock.method(globalThis, 'fetch', async () => Response.json({ full_name: 'Owner/Repo' }));
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'downloader-test-'));
   t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const repositoryFolder = path.join(folder, 'Owner_Repo');
+  await fs.mkdir(repositoryFolder);
   const existing = 'Owner_Repo(20260102-0304).zip';
-  await fs.writeFile(path.join(folder, existing), 'original');
+  await fs.writeFile(path.join(repositoryFolder, existing), 'original');
   await assert.rejects(runArchive({ repo: 'owner/repo', folder }, () => {}), /already exists/);
-  assert.equal(await fs.readFile(path.join(folder, existing), 'utf8'), 'original');
+  assert.equal(await fs.readFile(path.join(repositoryFolder, existing), 'utf8'), 'original');
 });
 
 test('cancellation propagates without publishing a ZIP', async t => {

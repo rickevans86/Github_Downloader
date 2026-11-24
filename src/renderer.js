@@ -144,7 +144,10 @@
         const message = result.ok ? result.warning : result.error;
         return message ? [`${result.repo}: ${message}`] : [];
       });
-      $('result').textContent = `${saved.length} archive(s) saved. ${saved.map(result => result.filename).join(', ')}`;
+      const newReleases = saved.reduce((total, result) => total + result.releases, 0);
+      const skippedReleases = saved.reduce((total, result) => total + result.skippedReleases, 0);
+      $('result').textContent = `${saved.length} repository ZIP(s) saved. ${saved.map(result => result.filename).join(', ')} ` +
+        `Release ZIPs: ${newReleases} new, ${skippedReleases} already saved.`;
       $('error').textContent = errors.join('\n');
       $('stage').textContent = cancelled ? 'Cancelled' : errors.length ? 'Completed with errors' : 'Complete';
       $('detail').textContent = '';
