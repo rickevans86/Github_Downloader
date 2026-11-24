@@ -8,15 +8,22 @@ const form = `<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Add a GitHub repository</title>
 <style>
-body{font:1rem system-ui;color:#e2e8f0;background:#101827;margin:0;padding:2rem 1rem}
-main{max-width:28rem;margin:auto}label{display:block;margin:1rem 0 .35rem}
-input,button{box-sizing:border-box;font:inherit;padding:.75rem;width:100%;border:1px solid #64748b;border-radius:.5rem}
-input{background:#192336;color:inherit}button{margin-top:1rem;background:#93c5fd;color:#101827;font-weight:600}
+*{box-sizing:border-box}
+body{font:1rem/1.5 system-ui;color:#e2e8f0;background:#101827;margin:0;padding:clamp(1rem,5vw,2.5rem)}
+main{width:100%;max-width:28rem;margin:0 auto}
+h1{font-size:clamp(1.4rem,5vw,2rem);line-height:1.2;margin:0 0 1.25rem}
+label{display:block;margin:1rem 0 .35rem}
+input,button{font:inherit;font-size:max(16px,1rem);min-height:48px;padding:.65rem .75rem;width:100%;
+  border:1px solid #64748b;border-radius:.5rem}
+input{background:#192336;color:inherit}
+button{margin-top:1rem;background:#93c5fd;color:#101827;font-weight:600}
+:focus-visible{outline:2px solid #e2e8f0;outline-offset:3px}
+#feedback{margin:0 0 1rem;color:#bbf7d0}
 </style>
 <main><h1>Add a GitHub repository</h1>
 <form method="post" action="/repositories">
 <label for="repo">GitHub repository URL</label>
-<input id="repo" name="repo" maxlength="512" autocapitalize="none" spellcheck="false" required>
+<input id="repo" name="repo" inputmode="url" maxlength="512" autocapitalize="none" spellcheck="false" required>
 <label for="code">Access code</label>
 <input id="code" name="code" type="password" autocomplete="off" maxlength="24" required>
 <button>Add to list</button></form></main></html>`;
@@ -40,7 +47,7 @@ async function startLanServer(addRepo, host) {
           'Cache-Control': 'no-store',
           'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
           'X-Content-Type-Options': 'nosniff',
-          'Referrer-Policy': 'no-referrer'
+          'Referrer-Policy': 'same-origin'
         });
         response.end(content);
       };
@@ -74,7 +81,7 @@ async function startLanServer(addRepo, host) {
         } finally {
           pending = false;
         }
-        send(200, form.replace('</form>', '</form><p>Repository saved to the list.</p>'), 'text/html');
+        send(200, form.replace('<form ', '<p id="feedback" role="status">Repository saved to the list.</p><form '), 'text/html');
       } catch {
         if (!response.destroyed) send(400, 'Could not save the repository. Check the URL and the shared list.');
       }
