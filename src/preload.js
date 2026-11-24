@@ -1,5 +1,10 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
+function subscribe(channel, callback) {
+  const handler = (_event, message) => callback(message);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
 contextBridge.exposeInMainWorld('downloader', {
   resetFolder: () => ipcRenderer.invoke('reset-folder'),
   chooseFolder: () => ipcRenderer.invoke('choose-folder'),
@@ -11,9 +16,10 @@ contextBridge.exposeInMainWorld('downloader', {
   archiveMany: options => ipcRenderer.invoke('archive-many', options),
   cancel: () => ipcRenderer.invoke('cancel'),
   openFolder: () => ipcRenderer.invoke('open-folder'),
-  onProgress: callback => {
-    const handler = (_event, message) => callback(message);
-    ipcRenderer.on('archive-progress', handler);
-    return () => ipcRenderer.removeListener('archive-progress', handler);
-  }
+  startLan: () => ipcRenderer.invoke('start-lan'),
+  stopLan: () => ipcRenderer.invoke('stop-lan'),
+  saveSchedule: settings => ipcRenderer.invoke('save-schedule', settings),
+  onProgress: callback => subscribe('archive-progress', callback),
+  onRepositoriesUpdated: callback => subscribe('repositories-updated', callback),
+  onScheduledBackup: callback => subscribe('scheduled-backup', callback)
 });

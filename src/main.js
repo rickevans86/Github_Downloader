@@ -6,6 +6,8 @@ const { isApplicationPage } = require('./application-page');
 const { runArchive } = require('./worker');
 const { createPreferences, uniqueRepos } = require('./preferences');
 const { createSharedSettings } = require('./shared-settings');
+const { startLanServer } = require('./lan-server');
+const { createSchedule } = require('./schedule');
 
 const MAX_REPOSITORIES = 1000;
 const page = path.join(__dirname, 'index.html');
@@ -16,6 +18,15 @@ let active;
 let quitting = false;
 let closing = false;
 let completedFolder;
+let lan;
+let lanStarting = false;
+let schedule;
+let scheduledPreparing = false;
+const scheduleTime = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+function sendToWindow(channel, message) {
+  if (window && !window.isDestroyed()) window.webContents.send(channel, message);
+}
 
 function applicationDirectory() {
   const portableDirectory = process.env.PORTABLE_EXECUTABLE_DIR;
@@ -49,12 +60,24 @@ function createWindow() {
     closing = true;
     cancel();
   });
+  window.on('closed', () => {
+    lan?.close();
+    lan = undefined;
+    window = undefined;
+    if (schedule) schedule.configure(schedule.status());
+  });
   window.loadFile(page);
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   preferences = createPreferences(path.join(app.getPath('userData'), 'preferences.json'));
   sharedSettings = createSharedSettings(applicationDirectory());
+  schedule = createSchedule(runScheduledBackup, () => Boolean(window) && !active && !quitting,
+    error => sendToWindow('scheduled-backup', { error: error.message }));
+  const prefs = await preferences.read().catch(() => ({}));
+  if (typeof prefs.schedule?.time === 'string' && scheduleTime.test(prefs.schedule.time)) {
+    schedule.configure({ enabled: prefs.schedule.enabled === true, time: prefs.schedule.time });
+  }
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
@@ -64,6 +87,7 @@ app.on('before-quit', event => {
   quitting = true;
   cancel();
 });
+app.on('will-quit', () => schedule?.close());
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 
 function handle(channel, callback) {
@@ -109,7 +133,9 @@ handle('load-preferences', async () => {
   return {
     savedToken: await sharedSettings.hasToken() || Boolean(prefs.encryptedToken),
     repos: await sharedSettings.readRepos(prefs.repos),
-    folder: downloadFolder(prefs)
+    folder: downloadFolder(prefs),
+    schedule: schedule.status(),
+    lan: lan && { url: lan.url, code: lan.code }
   };
 });
 handle('save-token', async token => {
@@ -131,7 +157,11 @@ handle('clear-token', async () => {
 async function rememberRepo(repo) {
   const [normalized] = uniqueRepos([repo]);
   const prefs = await preferences.read();
-  return sharedSettings.updateRepos(prefs.repos, repos => uniqueRepos([normalized, ...repos]).slice(0, MAX_REPOSITORIES));
+  return sharedSettings.updateRepos(prefs.repos, repos => {
+    const updated = uniqueRepos([normalized, ...repos]);
+    if (updated.length > MAX_REPOSITORIES) throw new Error('The repository list is full. Remove an entry before adding another.');
+    return updated;
+  });
 }
 
 handle('add-repo', rememberRepo);
@@ -141,8 +171,65 @@ handle('remove-repos', async repos => {
   const prefs = await preferences.read();
   return sharedSettings.updateRepos(prefs.repos, current => current.filter(repo => !selected.has(repo.toLowerCase())));
 });
+handle('start-lan', async () => {
+  if (lan) return { url: lan.url, code: lan.code };
+  if (lanStarting) throw new Error('The LAN server is already starting.');
+  lanStarting = true;
+  const ownerWindow = window;
+  try {
+    const server = await startLanServer(async repo => {
+      const repos = await rememberRepo(repo);
+      sendToWindow('repositories-updated', repos);
+    });
+    if (window !== ownerWindow || quitting) {
+      server.close();
+      throw new Error('The app is closing.');
+    }
+    lan = server;
+    return { url: lan.url, code: lan.code };
+  } finally {
+    lanStarting = false;
+  }
+});
+handle('stop-lan', () => {
+  lan?.close();
+  lan = undefined;
+});
+handle('save-schedule', async value => {
+  if (typeof value?.enabled !== 'boolean' || typeof value.time !== 'string' || !scheduleTime.test(value.time)) {
+    throw new Error('Choose a valid daily backup time.');
+  }
+  const settings = { enabled: value.enabled, time: value.time };
+  await preferences.update(prefs => { prefs.schedule = settings; });
+  schedule.configure(settings);
+  return schedule.status();
+});
+
+async function runScheduledBackup() {
+  scheduledPreparing = true;
+  sendToWindow('scheduled-backup', { starting: true, schedule: schedule.status() });
+  try {
+    const prefs = await preferences.read();
+    const repos = await sharedSettings.readRepos(prefs.repos);
+    if (!window || quitting) return;
+    if (!repos.length) throw new Error('No saved repositories to back up.');
+    const result = await archiveMany({ repos, token: '', useSavedToken: true, latestReleaseOnly: true },
+      message => sendToWindow('archive-progress', message));
+    sendToWindow('scheduled-backup', result);
+  } finally {
+    scheduledPreparing = false;
+  }
+}
+
 handle('cancel', cancel);
-handle('archive-many', async (input, sender) => {
+handle('archive-many', (input, sender) => {
+  if (scheduledPreparing) throw new Error('A scheduled archive is already running.');
+  return archiveMany(input, message => {
+    if (!sender.isDestroyed()) sender.send('archive-progress', message);
+  });
+});
+
+async function archiveMany(input, progress) {
   if (active) throw new Error('An archive is already running.');
   if (!Array.isArray(input?.repos) || !input.repos.length || input.repos.length > MAX_REPOSITORIES) {
     throw new Error(`Select up to ${MAX_REPOSITORIES.toLocaleString('en-US')} repositories per batch.`);
@@ -155,9 +242,6 @@ handle('archive-many', async (input, sender) => {
   active = controller;
   completedFolder = undefined;
   const results = [];
-  const progress = message => {
-    if (!sender.isDestroyed()) sender.send('archive-progress', message);
-  };
   try {
     const prefs = await preferences.read();
     const folder = downloadFolder(prefs);
@@ -203,4 +287,4 @@ handle('archive-many', async (input, sender) => {
       window.close();
     }
   }
-});
+}
