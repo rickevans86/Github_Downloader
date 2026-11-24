@@ -1,6 +1,6 @@
 {
   "name": "github-downloader",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Archive GitHub repositories, history, releases and release assets into a timestamped ZIP",
   "main": "src/main.js",
   "license": "MIT",
