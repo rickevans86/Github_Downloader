@@ -21,12 +21,29 @@ function stamp(d) {
   const pad = (v) => String(v).padStart(2, '0');
   return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
 }
-function git(args, cwd, token, report, signal) {
+function gitFailureHint(stderr, operation) {
+  if (/authentication failed|repository not found|could not read username|requested url returned error: (?:401|403|404)/i.test(stderr)) {
+    return 'Check that the GitHub token includes this repository and Contents: Read permission.';
+  }
+  if (/certificate|SSL|schannel/i.test(stderr)) return 'Git could not verify the HTTPS connection. Check Git for Windows certificate and proxy settings.';
+  if (/could not resolve|failed to connect|timed out|connection reset|operation too slow/i.test(stderr)) {
+    return 'Git could not connect to GitHub. Check your network and proxy settings.';
+  }
+  if (/filename too long|invalid path|unable to create file/i.test(stderr)) {
+    return 'Git could not create a working file. Check Windows path restrictions and available disk space.';
+  }
+  if (/no space left|disk full|not enough space/i.test(stderr)) return 'Free disk space in the Windows temporary directory and retry.';
+  return operation === 'fetch the repository history'
+    ? 'Check the GitHub token, network connection and Git for Windows settings.'
+    : 'Check the Windows temporary folder permissions, available space and Git for Windows settings.';
+}
+
+function git(args, cwd, token, report, signal, operation) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never',
-      GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, GIT_LFS_SKIP_SMUDGE: '1' };
+      GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : os.devNull, GIT_LFS_SKIP_SMUDGE: '1' };
     for (const key of Object.keys(env)) {
-      if (/^GIT_(?:TRACE|CONFIG|DIR$|WORK_TREE$|INDEX_FILE$|OBJECT_DIRECTORY$|ALTERNATE_OBJECT_DIRECTORIES$|EXEC_PATH$)/i.test(key) && !['GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_GLOBAL'].includes(key)) {
+      if (/^GIT_(?:TRACE|CONFIG|DIR$|WORK_TREE$|INDEX_FILE$|OBJECT_DIRECTORY$|ALTERNATE_OBJECT_DIRECTORIES$|EXEC_PATH$)/i.test(key) && key !== 'GIT_CONFIG_GLOBAL') {
         delete env[key];
       }
     }
@@ -41,8 +58,11 @@ function git(args, cwd, token, report, signal) {
       cwd, env, signal, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe']
     });
     let spawnError;
+    let stderr = '';
+    child.stderr.setEncoding('utf8');
     child.stderr.on('data', data => {
-      const progress = data.toString().match(/(?:Receiving objects|Resolving deltas|Updating files): +[0-9]+%/g);
+      stderr = (stderr + data).slice(-8192);
+      const progress = data.match(/(?:Receiving objects|Resolving deltas|Updating files): +[0-9]+%/g);
       if (progress) report(progress.at(-1));
     });
     child.on('error', error => { spawnError = error; });
@@ -50,7 +70,7 @@ function git(args, cwd, token, report, signal) {
       if (signal?.aborted) return reject(signal.reason);
       if (spawnError) return reject(new Error('Cannot start Git. Install Git for Windows and ensure git is on PATH.'));
       if (code !== 0) return reject(new Error(
-        `Git failed (exit ${code}). Check repository access, GitHub token permissions, network connectivity and disk space.`
+        `Git could not ${operation} (exit ${code}). ${gitFailureHint(stderr, operation)}`
       ));
       resolve();
     });
@@ -180,10 +200,10 @@ async function runArchive(input, report, signal) {
 
     report({ stage: 'History', detail: 'Cloning the Git mirror...' });
     await git(['clone', '--mirror', '--progress', remote, mirror], temp, token,
-      detail => report({ stage: 'History', detail }), signal);
+      detail => report({ stage: 'History', detail }), signal, 'fetch the repository history');
     report({ stage: 'Source', detail: 'Checking out the default branch from the mirror...' });
     await git(['clone', '--shared', '-c', 'core.symlinks=false', '-c', 'core.protectNTFS=true', mirror, source],
-      temp, '', detail => report({ stage: 'Source', detail }), signal);
+      temp, '', detail => report({ stage: 'Source', detail }), signal, 'check out the working files');
     await fsp.rm(path.join(source, '.git'), { recursive: true, force: true });
     report({ stage: 'Releases', detail: 'Finding all published GitHub releases...' });
     const releases = await listAll(`/repos/${canonical.owner}/${canonical.repo}/releases`, token, signal);

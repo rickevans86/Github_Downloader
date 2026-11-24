@@ -7,7 +7,7 @@ on:
       - '.github/workflows/build-windows.yml'
       - 'src/**'
       - 'test/**'
-      - 'scripts/smoke-windows.cjs'
+      - 'scripts/smoke-windows*.cjs'
       - 'package.json'
       - 'package-lock.json'
   workflow_dispatch:
@@ -35,6 +35,11 @@ jobs:
 
       - name: Run automated tests
         run: npm test
+
+      - name: Verify private repository backup on Windows
+        env:
+          BACKUP_TEST_TOKEN: ${{ github.token }}
+        run: node scripts/smoke-windows-backup.cjs
 
       - name: Build Windows installer and portable executable
         env:
