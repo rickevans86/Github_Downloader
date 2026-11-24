@@ -7,6 +7,7 @@ const { runArchive } = require('./worker');
 const { createPreferences, uniqueRepos } = require('./preferences');
 const { createSharedSettings } = require('./shared-settings');
 
+const MAX_REPOSITORIES = 1000;
 const page = path.join(__dirname, 'index.html');
 let window;
 let preferences;
@@ -130,7 +131,7 @@ handle('clear-token', async () => {
 async function rememberRepo(repo) {
   const [normalized] = uniqueRepos([repo]);
   const prefs = await preferences.read();
-  return sharedSettings.updateRepos(prefs.repos, repos => uniqueRepos([normalized, ...repos]).slice(0, 200));
+  return sharedSettings.updateRepos(prefs.repos, repos => uniqueRepos([normalized, ...repos]).slice(0, MAX_REPOSITORIES));
 }
 
 handle('add-repo', rememberRepo);
@@ -143,8 +144,8 @@ handle('remove-repos', async repos => {
 handle('cancel', cancel);
 handle('archive-many', async (input, sender) => {
   if (active) throw new Error('An archive is already running.');
-  if (!Array.isArray(input?.repos) || !input.repos.length || input.repos.length > 100) {
-    throw new Error('Select 1 to 100 repositories.');
+  if (!Array.isArray(input?.repos) || !input.repos.length || input.repos.length > MAX_REPOSITORIES) {
+    throw new Error(`Select up to ${MAX_REPOSITORIES.toLocaleString('en-US')} repositories per batch.`);
   }
   if (typeof input.token !== 'string' || !/^[!-~]{0,4096}$/.test(input.token.trim())) {
     throw new Error('Invalid GitHub token format.');

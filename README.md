@@ -12,7 +12,7 @@ The artifact becomes available after a successful run on a self-hosted Windows x
 
 ## Back up repositories
 
-1. Enter a GitHub repository URL or `owner/repo`. Select up to 100 repositories per batch using the previous-repositories checkboxes.
+1. Enter a GitHub repository URL or `owner/repo`. Select up to 1,000 repositories per batch using the previous-repositories checkboxes.
 2. For a private repository, enter a token with read access. A fine-grained token needs access to the repository and **Contents: Read** permission. Public repositories work with the field blank and **Use saved token** unchecked.
 3. To share a token between machines, click **Save shared token**. **Clear saved token** deletes the shared token for every machine using that copy of the app.
 4. The default destination is the `Downloads` folder beside the executable. Use **Browse** to select another local NTFS folder if needed, or **Use default** to return to the folder beside the executable, then click **Create selected ZIP archives**. The app archives repositories in sequence. **Cancel** stops the current archive and skips the rest of the batch. **Open folder** opens the destination after a ZIP is saved.
