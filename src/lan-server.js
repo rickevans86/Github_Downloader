@@ -4,6 +4,8 @@ const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { networkInterfaces } = require('node:os');
 const { once } = require('node:events');
 
+const LAN_PORT = 50926;
+
 const accessCodeField = `<label for="code">Access code</label>
 <input id="code" name="code" type="password" autocomplete="off" maxlength="24" required>`;
 
@@ -36,7 +38,7 @@ function privateAddress(address) {
   return /^10\.|^192\.168\.|^172\.(?:1[6-9]|2[0-9]|3[01])\./.test(address);
 }
 
-async function startLanServer(addRepo, { host, allowWithoutCode = false } = {}) {
+async function startLanServer(addRepo, { host, allowWithoutCode = false, port = LAN_PORT } = {}) {
   host ??= Object.values(networkInterfaces()).flat().find(item =>
     item?.family === 'IPv4' && !item.internal && privateAddress(item.address))?.address;
   if (!host) throw new Error('No private IPv4 network address is available.');
@@ -95,8 +97,15 @@ async function startLanServer(addRepo, { host, allowWithoutCode = false } = {}) 
     });
   server.maxConnections = 16;
   const listening = once(server, 'listening');
-  server.listen(0, host);
-  await listening;
+  server.listen(port, host);
+  try {
+    await listening;
+  } catch (error) {
+    if (error.code === 'EADDRINUSE') {
+      throw new Error(`LAN port ${port} is already in use. Stop the other server and try again.`);
+    }
+    throw error;
+  }
   origin = `http://${host}:${server.address().port}`;
   return { url: origin, code, close: () => { server.close(); server.closeAllConnections(); } };
 }
