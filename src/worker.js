@@ -361,7 +361,7 @@ async function runArchive(input, report, signal) {
     const mirrorRefs = await git(['--git-dir=' + mirror, 'for-each-ref', '--format=%(objectname)%09%(refname)'],
       temp, '', () => {}, signal, 'read the mirror refs', true);
     report({ stage: 'Source', detail: 'Checking out the default branch from the mirror...' });
-    await git(['clone', '--shared', '-c', 'core.symlinks=false', '-c', 'core.protectNTFS=true', mirror, source],
+    await git(['clone', '--shared', '-c', 'core.longpaths=true', '-c', 'core.symlinks=false', '-c', 'core.protectNTFS=true', mirror, source],
       temp, '', detail => report({ stage: 'Source', detail }), signal, 'check out the working files');
     await fsp.rm(path.join(source, '.git'), { recursive: true, force: true });
     const releaseCounts = await saveReleases(canonical, repositoryFolder, temp, token, report, signal, input.latestReleaseOnly === true);
