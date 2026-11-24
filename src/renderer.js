@@ -94,7 +94,7 @@
       await downloader.saveToken($('token').value);
       await loadPreferences();
       $('token').value = '';
-      $('detail').textContent = 'Token saved securely.';
+      $('detail').textContent = 'Shared token saved beside the app.';
       $('error').textContent = '';
     } catch (error) { showError(error); }
   });

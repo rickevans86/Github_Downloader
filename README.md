@@ -14,7 +14,7 @@ The artifact becomes available after a successful run on a self-hosted Windows x
 
 1. Enter a GitHub repository URL or `owner/repo`. Select up to 100 repositories per batch using the previous-repositories checkboxes.
 2. For a private repository, enter a token with read access. A fine-grained token needs access to the repository and **Contents: Read** permission. Public repositories work with the field blank and **Use saved token** unchecked.
-3. To keep a token for future runs, click **Save token securely**. Windows protects it with Electron safeStorage. **Clear saved token** deletes it from the app's preferences.
+3. To share a token between machines, click **Save shared token**. **Clear saved token** deletes the shared token for every machine using that copy of the app.
 4. The default destination is the `Downloads` folder beside the executable. Use **Browse** to select another local NTFS folder if needed, then click **Create selected ZIP archives**. The app archives repositories in sequence. **Cancel** stops the current archive and skips the rest of the batch. **Open folder** opens the destination after a ZIP is saved.
 
 Each repository has an `owner_repo` folder inside the destination. Repository ZIPs use GitHub's repository spelling and local time, such as `rickevans86_Github_Downloader(20261124-1430).zip`. If that filename already exists, keep the existing archive and retry in a different minute or choose another folder. The destination must support hard links so a completed ZIP can be published without overwriting an existing file. Large backups need space for staging in the system temporary directory and for the ZIP in the destination.
@@ -43,3 +43,9 @@ The build produces an NSIS installer and a portable executable in `dist/`. The G
 ## Release ZIPs
 
 Each release is saved as `Downloads/owner_repo/Releases/release-<release-id>.zip` (or under the destination you select with **Browse**). Each ZIP contains the release and asset metadata and the attached files visible to your credentials. Later backups add new release IDs and skip existing ZIPs. To capture edits or replacement assets for a saved release, move its ZIP out of that folder and back up again. The first run with this layout saves visible releases separately from any older combined backups.
+
+## Shared settings
+
+Run the same portable executable from a network folder to share its settings. The app reads `repositories.json` and `github-token.txt` beside the executable. The list is a JSON array of repository names in `owner/repo` format. Reload the app to see list changes made by another machine. Updating the list or token requires write permission to the network folder. If there is no shared list yet, the first list edit seeds it from that machine's previous local list. The destination selected via **Browse** is still a local preference.
+
+`github-token.txt` contains the token in plain text. Restrict read access to the file and use a fine-grained token with read-only Contents access. A previously saved Windows-encrypted token remains usable on the machine that saved it until you replace or clear it there.

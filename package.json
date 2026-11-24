@@ -10,7 +10,8 @@
     "test": "node --test"
   },
   "dependencies": {
-    "archiver": "^8.0.0"
+    "archiver": "^8.0.0",
+    "proper-lockfile": "^4.1.2"
   },
   "devDependencies": {
     "electron": "^45.4.1",

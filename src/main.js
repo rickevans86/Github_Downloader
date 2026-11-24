@@ -5,23 +5,29 @@ const fs = require('node:fs/promises');
 const { isApplicationPage } = require('./application-page');
 const { runArchive } = require('./worker');
 const { createPreferences, uniqueRepos } = require('./preferences');
+const { createSharedSettings } = require('./shared-settings');
 
 const page = path.join(__dirname, 'index.html');
 let window;
 let preferences;
+let sharedSettings;
 let active;
 let quitting = false;
 let closing = false;
 let completedFolder;
 
+function applicationDirectory() {
+  const portableDirectory = process.env.PORTABLE_EXECUTABLE_DIR;
+  if (!app.isPackaged) return app.getAppPath();
+  // The portable launcher extracts Electron to a temporary directory.
+  return portableDirectory && path.isAbsolute(portableDirectory)
+    ? portableDirectory
+    : path.dirname(app.getPath('exe'));
+}
+
 function downloadFolder(prefs) {
   if (typeof prefs.folder === 'string' && path.isAbsolute(prefs.folder)) return prefs.folder;
-  // The portable launcher extracts Electron to a temporary directory.
-  const portableDirectory = process.env.PORTABLE_EXECUTABLE_DIR;
-  const appDirectory = app.isPackaged
-    ? (portableDirectory && path.isAbsolute(portableDirectory) ? portableDirectory : path.dirname(app.getPath('exe')))
-    : app.getAppPath();
-  return path.join(appDirectory, 'Downloads');
+  return path.join(applicationDirectory(), 'Downloads');
 }
 
 function createWindow() {
@@ -47,6 +53,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   preferences = createPreferences(path.join(app.getPath('userData'), 'preferences.json'));
+  sharedSettings = createSharedSettings(applicationDirectory());
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
@@ -95,8 +102,8 @@ handle('open-folder', async () => {
 handle('load-preferences', async () => {
   const prefs = await preferences.read();
   return {
-    savedToken: Boolean(prefs.encryptedToken),
-    repos: prefs.repos,
+    savedToken: await sharedSettings.hasToken() || Boolean(prefs.encryptedToken),
+    repos: await sharedSettings.readRepos(prefs.repos),
     folder: downloadFolder(prefs)
   };
 });
@@ -104,26 +111,30 @@ handle('save-token', async token => {
   if (typeof token !== 'string' || !/^[!-~]{1,4096}$/.test(token.trim())) {
     throw new Error('Enter a valid GitHub token before saving.');
   }
-  if (!secureStorageAvailable()) throw new Error('Secure OS token storage is unavailable.');
-  const encrypted = safeStorage.encryptString(token.trim()).toString('base64');
-  await preferences.update(prefs => { prefs.encryptedToken = encrypted; });
+  await sharedSettings.saveToken(token.trim());
+  await clearLegacyToken();
 });
-handle('clear-token', () => preferences.update(prefs => { delete prefs.encryptedToken; }).then(() => undefined));
+async function clearLegacyToken() {
+  if ((await preferences.read()).encryptedToken) {
+    await preferences.update(prefs => { delete prefs.encryptedToken; });
+  }
+}
+handle('clear-token', async () => {
+  await sharedSettings.clearToken();
+  await clearLegacyToken();
+});
 async function rememberRepo(repo) {
-  const prefs = await preferences.update(current => {
-    current.repos = uniqueRepos([repo, ...current.repos]).slice(0, 200);
-  });
-  return prefs.repos;
+  const [normalized] = uniqueRepos([repo]);
+  const prefs = await preferences.read();
+  return sharedSettings.updateRepos(prefs.repos, repos => uniqueRepos([normalized, ...repos]).slice(0, 200));
 }
 
 handle('add-repo', rememberRepo);
 handle('remove-repos', async repos => {
   if (!Array.isArray(repos)) throw new Error('Invalid selection.');
   const selected = new Set(uniqueRepos(repos).map(repo => repo.toLowerCase()));
-  const prefs = await preferences.update(value => {
-    value.repos = value.repos.filter(repo => !selected.has(repo.toLowerCase()));
-  });
-  return prefs.repos;
+  const prefs = await preferences.read();
+  return sharedSettings.updateRepos(prefs.repos, current => current.filter(repo => !selected.has(repo.toLowerCase())));
 });
 handle('cancel', cancel);
 handle('archive-many', async (input, sender) => {
@@ -146,6 +157,7 @@ handle('archive-many', async (input, sender) => {
     const prefs = await preferences.read();
     const folder = downloadFolder(prefs);
     let token = input.token.trim();
+    if (!token && input.useSavedToken) token = await sharedSettings.readToken();
     if (!token && input.useSavedToken && prefs.encryptedToken) {
       if (!secureStorageAvailable()) throw new Error('Secure OS token storage is unavailable.');
       try {
@@ -174,7 +186,7 @@ handle('archive-many', async (input, sender) => {
       try {
         await rememberRepo(repo);
       } catch {
-        entry.warning = 'Archive saved, but repository history could not be updated.';
+        entry.warning = 'Archive saved, but the shared repository list could not be updated.';
       }
     }
     return { results, cancelled: controller.signal.aborted };
