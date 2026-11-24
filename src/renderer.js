@@ -4,14 +4,15 @@
   const $ = id => document.getElementById(id);
   const downloader = window.downloader;
   let busy = false;
+  let addingRepo = false;
   let history = [];
   const checked = () => [...document.querySelectorAll('.repo-check:checked')].map(el => el.value);
 
   function renderHistory() {
-    const selected = new Set(checked());
+    const selected = new Set(checked().map(repo => repo.toLowerCase()));
     $('history').replaceChildren();
     if (!history.length) {
-      $('history').textContent = 'No previous repositories yet.';
+      $('history').textContent = 'No repositories in the list yet.';
       return;
     }
     for (const repo of history) {
@@ -20,7 +21,7 @@
       box.type = 'checkbox';
       box.className = 'repo-check';
       box.value = repo;
-      box.checked = selected.has(repo);
+      box.checked = selected.has(repo.toLowerCase());
       label.append(box, document.createTextNode(`https://github.com/${repo}`));
       $('history').append(label);
     }
@@ -43,13 +44,43 @@
   function setBusy(value) {
     busy = value;
     $('start').disabled = value;
+    $('add-repo').disabled = value || addingRepo;
     $('browse').disabled = value;
     $('remove-selected').disabled = value;
     $('cancel').hidden = !value;
     $('progress').hidden = !value;
   }
 
-  loadPreferences().catch(showError).finally(() => { $('start').disabled = false; });
+  loadPreferences().catch(showError).finally(() => {
+    $('start').disabled = false;
+    $('add-repo').disabled = false;
+  });
+  $('add-repo').addEventListener('click', async () => {
+    if (busy || addingRepo) return;
+    const input = $('repo');
+    const value = input.value;
+    if (!value.trim()) {
+      showError(new Error('Enter a GitHub repository URL to add it to the list.'));
+      input.focus();
+      return;
+    }
+    addingRepo = true;
+    $('start').disabled = true;
+    $('add-repo').disabled = true;
+    $('error').textContent = '';
+    try {
+      history = await downloader.addRepo(value);
+      renderHistory();
+      if (input.value === value) input.value = '';
+      if (!busy) $('detail').textContent = `Saved ${history[0]} to the list.`;
+    } catch (error) {
+      showError(error);
+    } finally {
+      addingRepo = false;
+      $('start').disabled = busy;
+      $('add-repo').disabled = busy;
+    }
+  });
   $('browse').addEventListener('click', async () => {
     $('browse').disabled = true;
     try {
@@ -95,7 +126,7 @@
     const repos = checked();
     if ($('repo').value.trim()) repos.push($('repo').value.trim());
     if (!repos.length) {
-      $('error').textContent = 'Enter a repository URL or select a previous repository.';
+      $('error').textContent = 'Enter a repository URL or select a repository from the list.';
       return;
     }
     setBusy(true);

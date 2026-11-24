@@ -99,6 +99,14 @@ handle('save-token', async token => {
   await preferences.update(prefs => { prefs.encryptedToken = encrypted; });
 });
 handle('clear-token', () => preferences.update(prefs => { delete prefs.encryptedToken; }).then(() => undefined));
+async function rememberRepo(repo) {
+  const prefs = await preferences.update(current => {
+    current.repos = uniqueRepos([repo, ...current.repos]).slice(0, 200);
+  });
+  return prefs.repos;
+}
+
+handle('add-repo', rememberRepo);
 handle('remove-repos', async repos => {
   if (!Array.isArray(repos)) throw new Error('Invalid selection.');
   const selected = new Set(uniqueRepos(repos).map(repo => repo.toLowerCase()));
@@ -154,7 +162,7 @@ handle('archive-many', async (input, sender) => {
       const entry = { repo, ok: true, ...result };
       results.push(entry);
       try {
-        await preferences.update(current => { current.repos = uniqueRepos([repo, ...current.repos]).slice(0, 200); });
+        await rememberRepo(repo);
       } catch {
         entry.warning = 'Archive saved, but repository history could not be updated.';
       }
