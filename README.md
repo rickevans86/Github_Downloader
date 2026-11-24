@@ -42,6 +42,8 @@ The build produces an NSIS installer and a portable executable in `dist/`. The G
 
 ## Release ZIPs
 
+Use **Download only the latest release** to download only the published release GitHub marks as latest. Existing release ZIPs are kept. With the checkbox off, the app checks all visible releases.
+
 Each release is saved as `Downloads/owner_repo/Releases/<version-tag>.zip` (or under the destination you select with **Browse**). Each ZIP contains the release and asset metadata and the attached files visible to your credentials. Later backups add new release IDs and skip existing ZIPs. On the next backup, existing ID-named ZIPs for visible releases are renamed using their version tags without redownloading. Tags that collide after Windows filename sanitisation get an ID suffix. To capture edits or replacement assets for a saved release, move its ZIP out of that folder and back up again. The first run with this layout saves visible releases separately from any older combined backups.
 
 ## Shared settings

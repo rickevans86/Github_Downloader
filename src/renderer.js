@@ -44,6 +44,7 @@
   function setBusy(value) {
     busy = value;
     $('start').disabled = value;
+    $('latest-release-only').disabled = value;
     $('add-repo').disabled = value || addingRepo;
     $('browse').disabled = value;
     $('reset-folder').disabled = value;
@@ -146,7 +147,8 @@
     $('detail').textContent = '';
     try {
       const { results, cancelled } = await downloader.archiveMany({
-        repos, token: $('token').value, useSavedToken: $('use-saved').checked
+        repos, token: $('token').value, useSavedToken: $('use-saved').checked,
+        latestReleaseOnly: $('latest-release-only').checked
       });
       const completed = results.filter(result => result.ok);
       const saved = completed.filter(result => !result.skipped);

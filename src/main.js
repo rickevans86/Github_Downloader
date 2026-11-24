@@ -177,7 +177,7 @@ handle('archive-many', async (input, sender) => {
       progress({ stage: `Repository ${position}`, detail: repo });
       let result;
       try {
-        result = await runArchive({ repo, token, folder }, message => {
+        result = await runArchive({ repo, token, folder, latestReleaseOnly: input.latestReleaseOnly === true }, message => {
           progress({ ...message, stage: `${position} · ${message.stage}` });
         }, controller.signal);
       } catch (error) {

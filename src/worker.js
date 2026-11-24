@@ -84,7 +84,7 @@ function git(args, cwd, token, report, signal, operation, captureOutput = false)
   });
 }
 
-async function api(endpoint, token, signal, accept = 'application/vnd.github+json') {
+async function api(endpoint, token, signal, accept = 'application/vnd.github+json', allowNotFound = false) {
   const url = new URL(endpoint, 'https://api.github.com');
   if (url.origin !== 'https://api.github.com') throw new Error('Unexpected GitHub API URL.');
   const requestSignal = AbortSignal.any([AbortSignal.timeout(15 * 60_000), ...(signal ? [signal] : [])]);
@@ -98,7 +98,7 @@ async function api(endpoint, token, signal, accept = 'application/vnd.github+jso
     signal?.throwIfAborted();
     throw new Error('GitHub request failed. Check your connection and try again.');
   }
-  if (response.ok) return response;
+  if (response.ok || (allowNotFound && response.status === 404)) return response;
   await response.body?.cancel();
   const { status, headers } = response;
   if (status === 429 || (status === 403 && (headers.get('x-ratelimit-remaining') === '0' || headers.has('retry-after')))) {
@@ -220,10 +220,19 @@ async function publishZip(source, output, signal, comment) {
   }
 }
 
-async function saveReleases({ owner, repo }, folder, temp, token, report, signal) {
+async function latestRelease(endpoint, token, signal) {
+  const response = await api(`${endpoint}/latest`, token, signal, undefined, true);
+  if (response.status === 404) {
+    await response.body?.cancel();
+    return [];
+  }
+  return [await response.json()];
+}
+
+async function saveReleases({ owner, repo }, folder, temp, token, report, signal, latestOnly = false) {
   report({ stage: 'Releases', detail: 'Checking for releases to save...' });
   const endpoint = `/repos/${owner}/${repo}/releases`;
-  const releases = await listAll(endpoint, token, signal);
+  const releases = await (latestOnly ? latestRelease(endpoint, token, signal) : listAll(endpoint, token, signal));
   const counts = { releases: 0, skippedReleases: 0, assets: 0 };
   const root = path.join(folder, 'Releases');
   await ensureDestination(root);
@@ -335,7 +344,7 @@ async function runArchive(input, report, signal) {
       const refs = await git(['ls-remote', '--refs', remote], temp, token, () => {}, signal,
         'check repository refs', true);
       if (repositoryFingerprint(metadata, refs) === lastFingerprint) {
-        const releaseCounts = await saveReleases(canonical, repositoryFolder, temp, token, report, signal);
+        const releaseCounts = await saveReleases(canonical, repositoryFolder, temp, token, report, signal, input.latestReleaseOnly === true);
         report({ stage: 'Complete', detail: 'Repository unchanged. Skipped the repository ZIP.' });
         return { skipped: true, folder: repositoryFolder, ...releaseCounts };
       }
@@ -355,7 +364,7 @@ async function runArchive(input, report, signal) {
     await git(['clone', '--shared', '-c', 'core.symlinks=false', '-c', 'core.protectNTFS=true', mirror, source],
       temp, '', detail => report({ stage: 'Source', detail }), signal, 'check out the working files');
     await fsp.rm(path.join(source, '.git'), { recursive: true, force: true });
-    const releaseCounts = await saveReleases(canonical, repositoryFolder, temp, token, report, signal);
+    const releaseCounts = await saveReleases(canonical, repositoryFolder, temp, token, report, signal, input.latestReleaseOnly === true);
     await fsp.writeFile(path.join(stage, 'repository.json'), JSON.stringify(metadata, null, 2));
     await fsp.writeFile(path.join(stage, 'ARCHIVE_INFO.txt'), [
       `Repository: ${owner}/${repo}`, `Archived at: ${startTime.toISOString()}`,

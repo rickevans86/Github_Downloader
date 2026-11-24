@@ -66,3 +66,29 @@ test('renames old release ZIPs without requesting their assets', async t => {
   assert.deepEqual(await fs.readdir(root), ['v1.2.3.zip']);
   assert.deepEqual(await fs.readFile(path.join(root, 'v1.2.3.zip')), original);
 });
+
+test('latest-only mode fetches one release and preserves earlier ZIPs', async t => {
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'downloader-latest-release-'));
+  t.after(() => fs.rm(folder, { recursive: true, force: true }));
+  const root = path.join(folder, 'Releases');
+  await fs.mkdir(root);
+  const older = path.join(root, 'v1.zip');
+  await fs.writeFile(older, 'older backup');
+  const seen = [];
+  let latestExists = true;
+  t.mock.method(globalThis, 'fetch', async url => {
+    seen.push(url.pathname);
+    if (url.pathname.endsWith('/latest')) {
+      return latestExists ? Response.json({ id: 2, tag_name: 'v2' }) : new Response(null, { status: 404 });
+    }
+    assert.match(url.pathname, /\/releases\/2\/assets$/);
+    return Response.json([]);
+  });
+  const backup = () => saveReleases({ owner: 'Owner', repo: 'Repo' }, folder, folder, '', () => {}, undefined, true);
+  assert.deepEqual(await backup(), { releases: 1, skippedReleases: 0, assets: 0 });
+  assert.deepEqual(seen, ['/repos/Owner/Repo/releases/latest', '/repos/Owner/Repo/releases/2/assets']);
+  latestExists = false;
+  assert.deepEqual(await backup(), { releases: 0, skippedReleases: 0, assets: 0 });
+  assert.deepEqual((await fs.readdir(root)).sort(), ['v1.zip', 'v2.zip']);
+  assert.equal(await fs.readFile(older, 'utf8'), 'older backup');
+});
