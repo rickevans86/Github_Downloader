@@ -14,6 +14,16 @@ let quitting = false;
 let closing = false;
 let completedFolder;
 
+function downloadFolder(prefs) {
+  if (typeof prefs.folder === 'string' && path.isAbsolute(prefs.folder)) return prefs.folder;
+  // The portable launcher extracts Electron to a temporary directory.
+  const portableDirectory = process.env.PORTABLE_EXECUTABLE_DIR;
+  const appDirectory = app.isPackaged
+    ? (portableDirectory && path.isAbsolute(portableDirectory) ? portableDirectory : path.dirname(app.getPath('exe')))
+    : app.getAppPath();
+  return path.join(appDirectory, 'Downloads');
+}
+
 function createWindow() {
   window = new BrowserWindow({
     width: 900, height: 780, minWidth: 680, minHeight: 560,
@@ -87,7 +97,7 @@ handle('load-preferences', async () => {
   return {
     savedToken: Boolean(prefs.encryptedToken),
     repos: prefs.repos,
-    folder: typeof prefs.folder === 'string' && path.isAbsolute(prefs.folder) ? prefs.folder : app.getPath('downloads')
+    folder: downloadFolder(prefs)
   };
 });
 handle('save-token', async token => {
@@ -134,7 +144,7 @@ handle('archive-many', async (input, sender) => {
   };
   try {
     const prefs = await preferences.read();
-    const folder = typeof prefs.folder === 'string' && path.isAbsolute(prefs.folder) ? prefs.folder : app.getPath('downloads');
+    const folder = downloadFolder(prefs);
     let token = input.token.trim();
     if (!token && input.useSavedToken && prefs.encryptedToken) {
       if (!secureStorageAvailable()) throw new Error('Secure OS token storage is unavailable.');

@@ -22,7 +22,7 @@ async function waitForPage(profile, child) {
   throw new Error('Timed out waiting for the packaged Electron page.');
 }
 
-async function checkPreferences(page) {
+async function checkPreferences(page, executable) {
   const socket = new WebSocket(page.webSocketDebuggerUrl);
   try {
     await once(socket, 'open', { signal: AbortSignal.timeout(5000) });
@@ -40,7 +40,7 @@ async function checkPreferences(page) {
     const { result, error } = JSON.parse(message.data);
     assert.ok(!error, JSON.stringify(error));
     assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
-    assert.ok(path.isAbsolute(result.result.value.folder));
+    assert.equal(result.result.value.folder, path.join(path.dirname(executable), 'Downloads'));
     console.log('Packaged Windows app accepted preferences IPC from its main frame.');
   } finally {
     socket.close();
@@ -56,7 +56,7 @@ async function main() {
   ], { stdio: 'inherit', windowsHide: true });
   try {
     await once(child, 'spawn');
-    await checkPreferences(await waitForPage(profile, child));
+    await checkPreferences(await waitForPage(profile, child), executable);
   } finally {
     if (child.exitCode === null && child.pid) {
       const exit = once(child, 'exit', { signal: AbortSignal.timeout(5000) });
