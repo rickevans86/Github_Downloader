@@ -5,7 +5,7 @@ GitHub Downloader archives GitHub repositories into timestamped ZIPs on Windows.
 ## Install on Windows
 
 1. Open a successful **Build Windows Electron App** run in [GitHub Actions](https://github.com/rickevans86/Github_Downloader/actions/workflows/build-windows.yml). Sign in to GitHub with access to the repository.
-2. Download the **Github-Downloader-Windows** artifact and extract it. Run the **Setup** executable to install the app or run the **Portable** executable directly. Both are unsigned x64 Windows builds and include Git for Windows. Node.js and a system Git installation are used for development.
+2. Download the **Github-Downloader-Windows** artifact and extract it. You can then either run the **Setup** executable to install the app, run the **Portable** executable directly, or extract the **zip** build to a folder and run `GitHub Downloader.exe` from there. All are unsigned x64 Windows builds and include Git for Windows. The zip build keeps Git for Windows as real files beside the executable with no self-extraction, so prefer it if the portable build reports that it cannot start the bundled Git executable. Node.js and a system Git installation are used for development.
 
 The artifact becomes available after a successful run on a self-hosted Windows x64 runner and is retained for 30 days.
 

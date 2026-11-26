@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "prebuild:win": "node scripts/prepare-mingit.cjs",
-    "build:win": "electron-builder --win nsis portable --publish never",
+    "build:win": "electron-builder --win nsis portable zip --publish never",
     "test": "node --test"
   },
   "dependencies": {
@@ -38,7 +38,8 @@
       ],
       "target": [
         "nsis",
-        "portable"
+        "portable",
+        "zip"
       ]
     },
     "nsis": {

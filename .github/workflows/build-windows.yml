@@ -50,11 +50,12 @@ jobs:
       - name: Smoke test packaged Windows app
         run: node scripts/smoke-windows.cjs
 
-      - name: Verify both executables exist
+      - name: Verify installer, portable and zip exist
         run: |
           if (!(Get-ChildItem dist -File -Filter '*Setup*.exe') -or
-              !(Get-ChildItem dist -File -Filter '*Portable.exe')) {
-            throw 'Expected both the Windows installer and portable executable.'
+              !(Get-ChildItem dist -File -Filter '*Portable.exe') -or
+              !(Get-ChildItem dist -File -Filter '*.zip')) {
+            throw 'Expected the Windows installer, portable executable and zip.'
           }
 
       - name: Upload Windows executables
@@ -64,5 +65,6 @@ jobs:
           path: |
             dist/*Setup*.exe
             dist/*Portable.exe
+            dist/*.zip
           if-no-files-found: error
           retention-days: 30
