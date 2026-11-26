@@ -77,9 +77,16 @@ function git(args, cwd, token, report, signal, operation, captureOutput = false)
     child.on('error', error => { spawnError = error; });
     child.on('close', code => {
       if (signal?.aborted) return reject(signal.reason);
-      if (spawnError) return reject(new Error(bundledGit
-        ? 'Could not start the bundled Git executable. Re-extract or reinstall GitHub Downloader.'
-        : 'Cannot start Git. Install Git and ensure it is on PATH for development.'));
+      if (spawnError) {
+        const code = spawnError.code ? ` (${spawnError.code})` : '';
+        if (!bundledGit) {
+          return reject(new Error(`Cannot start Git${code}. Install Git and ensure it is on PATH for development.`));
+        }
+        const present = fs.existsSync(gitExecutable);
+        return reject(new Error(present
+          ? `Could not start the bundled Git executable${code}. Windows blocked it from running — check antivirus or quarantine, or right-click the app and Unblock it, then re-extract or reinstall GitHub Downloader. Path: ${gitExecutable}`
+          : `The bundled Git executable is missing${code}. Fully extract the ZIP to a folder before running the portable app, or reinstall GitHub Downloader. Expected at: ${gitExecutable}`));
+      }
       if (code !== 0) return reject(new Error(
         `Git could not ${operation} (exit ${code}). ${gitFailureHint(stderr, operation)}`
       ));
