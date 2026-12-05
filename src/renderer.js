@@ -6,6 +6,7 @@
   let busy = false;
   let addingRepo = false;
   let history = [];
+  let owners = [];
   let lanRunning = false;
   const checked = () => [...document.querySelectorAll('.repo-check:checked')].map(el => el.value);
 
@@ -32,14 +33,23 @@
     $('error').textContent = error.message;
   }
 
+  function renderOwners() {
+    $('owners-status').textContent = owners.length
+      ? `Syncing new repositories from: ${owners.join(', ')}`
+      : 'Not syncing any accounts. Use "Add all from user" with the sync option to start.';
+    $('clear-owners').disabled = !owners.length;
+  }
+
   async function loadPreferences() {
     const prefs = await downloader.loadPreferences();
     history = prefs.repos;
+    owners = prefs.owners || [];
     $('folder').value = prefs.folder;
     $('use-saved').checked = prefs.savedToken;
     $('use-saved').disabled = !prefs.savedToken;
     $('clear-token').disabled = !prefs.savedToken;
     renderHistory();
+    renderOwners();
     showLan(prefs.lan);
     $('schedule-enabled').checked = prefs.schedule.enabled;
     $('schedule-time').value = prefs.schedule.time;
@@ -69,6 +79,7 @@
     $('start').disabled = value || addingRepo;
     $('latest-release-only').disabled = value;
     $('add-repo').disabled = value || addingRepo;
+    $('add-owner').disabled = value || addingRepo;
     $('browse').disabled = value;
     $('reset-folder').disabled = value;
     $('remove-selected').disabled = value;
@@ -79,6 +90,7 @@
   loadPreferences().catch(showError).finally(() => {
     $('start').disabled = false;
     $('add-repo').disabled = false;
+    $('add-owner').disabled = false;
   });
   $('add-repo').addEventListener('click', async () => {
     if (busy || addingRepo) return;
@@ -104,6 +116,57 @@
       addingRepo = false;
       $('start').disabled = busy;
       $('add-repo').disabled = busy;
+      $('add-owner').disabled = busy;
+    }
+  });
+  $('add-owner').addEventListener('click', async () => {
+    if (busy || addingRepo) return;
+    const input = $('repo');
+    const value = input.value;
+    if (!value.trim()) {
+      showError(new Error('Enter a GitHub username or organisation to add all of its repositories.'));
+      input.focus();
+      return;
+    }
+    addingRepo = true;
+    $('start').disabled = true;
+    $('add-repo').disabled = true;
+    $('add-owner').disabled = true;
+    $('error').textContent = '';
+    if (!busy) $('detail').textContent = 'Fetching repositories…';
+    try {
+      const result = await downloader.addOwnerRepos({
+        owner: value, token: $('token').value,
+        useSavedToken: $('use-saved').checked, track: $('track-owner').checked
+      });
+      history = result.repos;
+      owners = result.owners;
+      renderHistory();
+      renderOwners();
+      if (input.value === value) input.value = '';
+      if (!busy) {
+        $('detail').textContent = `Added ${result.added} new repository(ies) from ${result.owner} `
+          + `(${result.found} found).`
+          + ($('track-owner').checked ? ' The daily backup will keep it in sync.' : '');
+      }
+    } catch (error) {
+      showError(error);
+    } finally {
+      addingRepo = false;
+      $('start').disabled = busy;
+      $('add-repo').disabled = busy;
+      $('add-owner').disabled = busy;
+    }
+  });
+  $('clear-owners').addEventListener('click', async () => {
+    $('clear-owners').disabled = true;
+    try {
+      owners = await downloader.clearOwners();
+      renderOwners();
+      $('error').textContent = '';
+    } catch (error) {
+      showError(error);
+      renderOwners();
     }
   });
   $('browse').addEventListener('click', async () => {

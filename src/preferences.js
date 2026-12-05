@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { parseRepo } = require('./worker');
+const { parseRepo, parseOwner } = require('./worker');
 
 function normalizeRepo(value) {
   const { owner, repo } = parseRepo(value);
@@ -15,6 +15,16 @@ function uniqueRepos(values) {
     if (!repos.has(repo.toLowerCase())) repos.set(repo.toLowerCase(), repo);
   }
   return [...repos.values()];
+}
+
+function uniqueOwners(values) {
+  const owners = new Map();
+  for (const value of values) {
+    let owner;
+    try { owner = parseOwner(value); } catch { continue; }
+    if (!owners.has(owner.toLowerCase())) owners.set(owner.toLowerCase(), owner);
+  }
+  return [...owners.values()];
 }
 
 function createPreferences(file) {
@@ -58,4 +68,4 @@ function createPreferences(file) {
   };
 }
 
-module.exports = { createPreferences, uniqueRepos };
+module.exports = { createPreferences, uniqueRepos, uniqueOwners };

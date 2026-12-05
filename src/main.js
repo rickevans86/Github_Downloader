@@ -3,8 +3,8 @@ const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('ele
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { isApplicationPage } = require('./application-page');
-const { runArchive } = require('./worker');
-const { createPreferences, uniqueRepos } = require('./preferences');
+const { runArchive, listOwnerRepos } = require('./worker');
+const { createPreferences, uniqueRepos, uniqueOwners } = require('./preferences');
 const { createSharedSettings } = require('./shared-settings');
 const { startLanServer } = require('./lan-server');
 const { createSchedule } = require('./schedule');
@@ -133,6 +133,7 @@ handle('load-preferences', async () => {
   return {
     savedToken: await sharedSettings.hasToken() || Boolean(prefs.encryptedToken),
     repos: await sharedSettings.readRepos(prefs.repos),
+    owners: await sharedSettings.readOwners([]),
     folder: downloadFolder(prefs),
     schedule: schedule.status(),
     lan: lan && { url: lan.url, code: lan.code }
@@ -154,6 +155,23 @@ handle('clear-token', async () => {
   await sharedSettings.clearToken();
   await clearLegacyToken();
 });
+async function resolveToken(rawToken, useSavedToken) {
+  let token = (typeof rawToken === 'string' ? rawToken : '').trim();
+  if (!token && useSavedToken) token = await sharedSettings.readToken();
+  if (!token && useSavedToken) {
+    const prefs = await preferences.read();
+    if (prefs.encryptedToken) {
+      if (!secureStorageAvailable()) throw new Error('Secure OS token storage is unavailable.');
+      try {
+        token = safeStorage.decryptString(Buffer.from(prefs.encryptedToken, 'base64'));
+      } catch {
+        throw new Error('Could not read the saved token. Clear it and enter a new token.');
+      }
+    }
+  }
+  return token;
+}
+
 async function rememberRepo(repo) {
   const [normalized] = uniqueRepos([repo]);
   const prefs = await preferences.read();
@@ -164,7 +182,42 @@ async function rememberRepo(repo) {
   });
 }
 
+// Merge every repository owned by the given account into the shared list. Returns the
+// updated list plus how many were newly added. Caps at MAX_REPOSITORIES.
+async function mergeOwnerRepos(found, fallbackRepos) {
+  let added = 0;
+  const repos = await sharedSettings.updateRepos(fallbackRepos, current => {
+    const merged = uniqueRepos([...current, ...found]);
+    if (merged.length > MAX_REPOSITORIES) {
+      throw new Error(`Adding these repositories would exceed the ${MAX_REPOSITORIES.toLocaleString('en-US')} repository limit. Remove some entries first.`);
+    }
+    added = merged.length - current.length;
+    return merged;
+  });
+  return { repos, added };
+}
+
+async function addOwnerRepos(input) {
+  if (typeof input?.token !== 'string' || !/^[!-~]{0,4096}$/.test(input.token.trim())) {
+    throw new Error('Invalid GitHub token format.');
+  }
+  const token = await resolveToken(input.token, input.useSavedToken === true);
+  const controller = new AbortController();
+  const { owner, repos: found } = await listOwnerRepos(input?.owner, token, controller.signal);
+  if (!found.length) {
+    throw new Error('No repositories found for that account. Check the name, and that the token can see them.');
+  }
+  const prefs = await preferences.read();
+  const { repos, added } = await mergeOwnerRepos(found, prefs.repos);
+  const owners = input?.track === true
+    ? await sharedSettings.updateOwners([], current => [...current, owner])
+    : await sharedSettings.readOwners([]);
+  return { repos, owners, owner, found: found.length, added };
+}
+
 handle('add-repo', rememberRepo);
+handle('add-owner-repos', addOwnerRepos);
+handle('clear-owners', () => sharedSettings.updateOwners([], () => []));
 handle('remove-repos', async repos => {
   if (!Array.isArray(repos)) throw new Error('Invalid selection.');
   const selected = new Set(uniqueRepos(repos).map(repo => repo.toLowerCase()));
@@ -205,11 +258,34 @@ handle('save-schedule', async value => {
   return schedule.status();
 });
 
+// Before a scheduled backup, pull in any repositories created under tracked
+// accounts since last time. Each account is best-effort: one that cannot be
+// listed is skipped so the backup still runs.
+async function syncTrackedOwners(prefs) {
+  const owners = await sharedSettings.readOwners([]).catch(() => []);
+  if (!owners.length) return;
+  const token = await resolveToken('', true).catch(() => '');
+  let changed = false;
+  for (const owner of owners) {
+    if (!window || quitting) return;
+    try {
+      const { repos: found } = await listOwnerRepos(owner, token);
+      if (!found.length) continue;
+      const { added } = await mergeOwnerRepos(found, prefs.repos);
+      if (added > 0) changed = true;
+    } catch {
+      // Skip an account that cannot be listed right now.
+    }
+  }
+  if (changed) sendToWindow('repositories-updated', await sharedSettings.readRepos(prefs.repos));
+}
+
 async function runScheduledBackup() {
   scheduledPreparing = true;
   sendToWindow('scheduled-backup', { starting: true, schedule: schedule.status() });
   try {
     const prefs = await preferences.read();
+    await syncTrackedOwners(prefs);
     const repos = await sharedSettings.readRepos(prefs.repos);
     if (!window || quitting) return;
     if (!repos.length) throw new Error('No saved repositories to back up.');
@@ -245,16 +321,7 @@ async function archiveMany(input, progress) {
   try {
     const prefs = await preferences.read();
     const folder = downloadFolder(prefs);
-    let token = input.token.trim();
-    if (!token && input.useSavedToken) token = await sharedSettings.readToken();
-    if (!token && input.useSavedToken && prefs.encryptedToken) {
-      if (!secureStorageAvailable()) throw new Error('Secure OS token storage is unavailable.');
-      try {
-        token = safeStorage.decryptString(Buffer.from(prefs.encryptedToken, 'base64'));
-      } catch {
-        throw new Error('Could not read the saved token. Clear it and enter a new token.');
-      }
-    }
+    const token = await resolveToken(input.token, input.useSavedToken === true);
     for (const [index, repo] of repos.entries()) {
       if (controller.signal.aborted) break;
       const position = `${index + 1}/${repos.length}`;

@@ -2,7 +2,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const lockfile = require('proper-lockfile');
-const { uniqueRepos } = require('./preferences');
+const { uniqueRepos, uniqueOwners } = require('./preferences');
 
 async function replaceFile(file, value) {
   try {
@@ -21,6 +21,7 @@ async function replaceFile(file, value) {
 
 function createSharedSettings(directory) {
   const repoFile = path.join(directory, 'repositories.json');
+  const ownerFile = path.join(directory, 'owners.json');
   const tokenFile = path.join(directory, 'github-token.txt');
 
   async function readRepos(fallback) {
@@ -34,26 +35,50 @@ function createSharedSettings(directory) {
     }
   }
 
+  async function readOwners(fallback = []) {
+    try {
+      const data = JSON.parse(await fs.readFile(ownerFile, 'utf8'));
+      if (!Array.isArray(data)) throw new Error('Expected an owner list.');
+      return uniqueOwners(data);
+    } catch (error) {
+      if (error.code === 'ENOENT') return fallback;
+      throw new Error('Could not read owners.json beside the app. Check file access and that it contains a valid list.');
+    }
+  }
+
+  async function withLock(file, label, run) {
+    let release;
+    try {
+      release = await lockfile.lock(file, {
+        realpath: false,
+        retries: { retries: 6, minTimeout: 100, maxTimeout: 1000 }
+      });
+    } catch {
+      throw new Error(`Could not lock the shared ${label}. Check write access or retry after another copy finishes saving.`);
+    }
+    try {
+      return await run();
+    } finally {
+      await release();
+    }
+  }
+
   return {
     readRepos,
-    async updateRepos(fallback, change) {
-      let release;
-      try {
-        release = await lockfile.lock(repoFile, {
-          realpath: false,
-          retries: { retries: 6, minTimeout: 100, maxTimeout: 1000 }
-        });
-      } catch {
-        throw new Error('Could not lock the shared repository list. Check write access or retry after another copy finishes saving.');
-      }
-      try {
-        const current = await readRepos(fallback);
-        const repos = change(current);
+    readOwners,
+    updateRepos(fallback, change) {
+      return withLock(repoFile, 'repository list', async () => {
+        const repos = change(await readRepos(fallback));
         await replaceFile(repoFile, JSON.stringify(repos, null, 2) + '\n');
         return repos;
-      } finally {
-        await release();
-      }
+      });
+    },
+    updateOwners(fallback, change) {
+      return withLock(ownerFile, 'owner list', async () => {
+        const owners = uniqueOwners(change(await readOwners(fallback)));
+        await replaceFile(ownerFile, JSON.stringify(owners, null, 2) + '\n');
+        return owners;
+      });
     },
     async hasToken() {
       try {

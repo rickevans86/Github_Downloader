@@ -11,7 +11,7 @@ The artifact becomes available after a successful run on a self-hosted Windows x
 
 ## Back up repositories
 
-1. Enter a GitHub repository URL or `owner/repo`. Select up to 1,000 repositories per batch using the repository list checkboxes.
+1. Enter a GitHub repository URL or `owner/repo`. Select up to 1,000 repositories per batch using the repository list checkboxes. To add every repository owned by an account at once, enter a GitHub username or organisation (or a profile URL) and click **Add all from user**. This adds all repositories owned by that account, forks included; with a token that belongs to the same account it also finds private repositories. Tick **Keep syncing this account's new repositories on the daily backup** before adding to have the scheduled backup pick up repositories created later.
 2. For a private repository, enter a token with read access. A fine-grained token needs access to the repository and **Contents: Read** permission. Public repositories work with the field blank and **Use saved token** unchecked.
 3. To share a token between machines, click **Save shared token**. **Clear saved token** deletes the shared token for every machine using that copy of the app.
 4. The default destination is the `Downloads` folder beside the executable. Use **Browse** to select another local NTFS folder if needed, or **Use default** to return to the folder beside the executable, then click **Create selected ZIP archives**. The app archives repositories in sequence. **Cancel** stops the current archive and skips the rest of the batch. **Open folder** opens the destination after a ZIP is saved.
@@ -47,7 +47,7 @@ Each release is saved as `Downloads/owner_repo/Releases/<version-tag>.zip` (or u
 
 ## Shared settings
 
-Run the same portable executable from a network folder to share its settings. The app reads `repositories.json` and `github-token.txt` beside the executable. The list is a JSON array of repository names in `owner/repo` format. Reload the app to see list changes made by another machine. Updating the list or token requires write permission to the network folder. If there is no shared list yet, the first list edit seeds it from that machine's previous local list. The destination selected via **Browse** is still a local preference.
+Run the same portable executable from a network folder to share its settings. The app reads `repositories.json`, `owners.json` and `github-token.txt` beside the executable. The list is a JSON array of repository names in `owner/repo` format. `owners.json` is a JSON array of the GitHub usernames or organisations whose new repositories scheduled backups keep in sync. Reload the app to see list changes made by another machine. Updating the list or token requires write permission to the network folder. If there is no shared list yet, the first list edit seeds it from that machine's previous local list. The destination selected via **Browse** is still a local preference.
 
 `github-token.txt` contains the token in plain text. Restrict read access to the file and use a fine-grained token with read-only Contents access. A previously saved Windows-encrypted token remains usable on the machine that saved it until you replace or clear it there.
 
@@ -57,7 +57,7 @@ Turn on **Start LAN server** while the app is open. Open the shown address on an
 
 ## Scheduled backups
 
-Enable **Run a daily backup**, choose a local time and click **Save schedule**. The schedule is saved on this computer. The app backs up the shared repository list using its saved token, if present, and downloads latest releases only. Leave the app open at the scheduled time. If a backup is already running, the scheduled one waits until it finishes. Opening the app after the scheduled time schedules the next daily run.
+Enable **Run a daily backup**, choose a local time and click **Save schedule**. The schedule is saved on this computer. The app backs up the shared repository list using its saved token, if present, and downloads latest releases only. Leave the app open at the scheduled time. If you added accounts with **Keep syncing this account's new repositories on the daily backup**, each scheduled run first adds any new repositories those accounts have created to the shared list, then backs everything up. The synced accounts are listed under the schedule; use **Stop syncing accounts** to clear them. An account that cannot be read at that moment is skipped so the backup still runs. If a backup is already running, the scheduled one waits until it finishes. Opening the app after the scheduled time schedules the next daily run.
 
 ## Bundled Git for Windows
 

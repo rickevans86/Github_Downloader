@@ -21,6 +21,43 @@ function parseRepo(raw) {
   }
   return { owner: match[1], repo };
 }
+function parseOwner(raw) {
+  const match = typeof raw === 'string' && raw.trim().match(
+    /^(?:https:\/\/github\.com\/|git@github\.com:)?([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)(?:\/[a-z0-9_.-]{1,104})?\/?$/i
+  );
+  if (!match) throw new Error('Enter a GitHub username or organisation such as rickevans86.');
+  return match[1];
+}
+// Lists every repository owned by `owner` that the token can see. When the token
+// belongs to that same account, /user/repos returns its private repositories too.
+// Forks are owned repositories, so they are included.
+async function listOwnerRepos(owner, token, signal) {
+  const target = parseOwner(owner);
+  let repositories;
+  if (token) {
+    let login;
+    try {
+      login = (await (await api('/user', token, signal)).json())?.login;
+    } catch {
+      login = undefined;
+    }
+    if (typeof login === 'string' && login.toLowerCase() === target.toLowerCase()) {
+      repositories = await listAll('/user/repos?affiliation=owner&sort=full_name', token, signal);
+    }
+  }
+  if (!repositories) {
+    repositories = await listAll(`/users/${encodeURIComponent(target)}/repos?type=owner&sort=full_name`, token, signal);
+  }
+  const repos = [];
+  for (const entry of repositories) {
+    if (entry && typeof entry.full_name === 'string'
+        && entry.owner && typeof entry.owner.login === 'string'
+        && entry.owner.login.toLowerCase() === target.toLowerCase()) {
+      repos.push(entry.full_name);
+    }
+  }
+  return { owner: repos.length ? repos[0].split('/')[0] : target, repos };
+}
 function stamp(d) {
   const pad = (v) => String(v).padStart(2, '0');
   return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
@@ -394,4 +431,4 @@ async function runArchive(input, report, signal) {
     await fsp.rm(temp, { recursive: true, force: true }).catch(() => {});
   }
 }
-module.exports = { runArchive, parseRepo, stamp, listAll, zipDirectory, saveReleases };
+module.exports = { runArchive, parseRepo, parseOwner, listOwnerRepos, stamp, listAll, zipDirectory, saveReleases };
