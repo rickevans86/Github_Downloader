@@ -299,10 +299,21 @@
     }
   });
 
+  function looksLikeRepo(value) {
+    return /^(?:https:\/\/github\.com\/|git@github\.com:)?[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/[a-z0-9_.-]{1,104}\/?$/i
+      .test(value.trim());
+  }
   $('start').addEventListener('click', async () => {
     if (busy) return;
     const repos = checked();
-    if ($('repo').value.trim()) repos.push($('repo').value.trim());
+    const typed = $('repo').value.trim();
+    if (typed && looksLikeRepo(typed)) {
+      repos.push(typed);
+    } else if (typed && !repos.length) {
+      $('error').textContent =
+        'That looks like an account name, not a repository. Click "Add all from user" to add all its repos, or enter a full owner/repo.';
+      return;
+    }
     if (!repos.length) {
       $('error').textContent = 'Enter a repository URL or select a repository from the list.';
       return;
