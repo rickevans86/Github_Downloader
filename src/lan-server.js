@@ -25,13 +25,22 @@ input{background:#192336;color:inherit}
 button{margin-top:1rem;background:#93c5fd;color:#101827;font-weight:600}
 :focus-visible{outline:2px solid #e2e8f0;outline-offset:3px}
 #feedback{margin:0 0 1rem;color:#bbf7d0}
+.check{display:flex;align-items:flex-start;gap:.5rem;margin:1rem 0 0;font-size:.95rem}
+.check input{width:auto;min-height:0;margin:.15rem 0 0;flex:none}
+.check span{line-height:1.3}
 </style>
 <main><h1>Add a GitHub repository</h1>
 <form method="post" action="/repositories">
-<label for="repo">GitHub repository URL</label>
+<label for="repo">GitHub repository URL or account</label>
 <input id="repo" name="repo" inputmode="url" maxlength="512" autocapitalize="none" spellcheck="false" required>
+<label class="check"><input type="checkbox" name="all" value="1"><span>Add every repository owned by this account (a username or organisation). Forks included; private repositories need a saved token.</span></label>
 ${requireCode ? accessCodeField : ''}
 <button>Add to list</button></form></main></html>`;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, ch =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
 function privateAddress(address) {
@@ -47,7 +56,7 @@ function listAddresses() {
     .map(item => item.address);
 }
 
-async function startLanServer(addRepo, { host, allowWithoutCode = false, port = LAN_PORT } = {}) {
+async function startLanServer({ addRepo, addOwner }, { host, allowWithoutCode = false, port = LAN_PORT } = {}) {
   host ??= listAddresses()[0];
   if (!host) throw new Error('No private IPv4 network address is available.');
   const code = allowWithoutCode ? null : randomBytes(12).toString('hex');
@@ -90,17 +99,26 @@ async function startLanServer(addRepo, { host, allowWithoutCode = false, port = 
           }
         }
         const repo = data.get('repo');
-        if (!repo || repo.length > 512) return send(400, 'Enter a GitHub repository URL.');
-        if (pending) return send(409, 'Another repository is being saved. Try again shortly.');
+        if (!repo || repo.length > 512) return send(400, 'Enter a GitHub repository URL or account.');
+        const everything = data.get('all') === '1';
+        if (pending) return send(409, 'Another request is being saved. Try again shortly.');
         pending = true;
+        let message;
         try {
-          await addRepo(repo);
+          if (everything) {
+            const result = await addOwner(repo);
+            message = `Added ${result.added} new repositor${result.added === 1 ? 'y' : 'ies'} from `
+              + `${escapeHtml(result.owner)} (${result.found} found).`;
+          } else {
+            await addRepo(repo);
+            message = 'Repository saved to the list.';
+          }
         } finally {
           pending = false;
         }
-        send(200, form.replace('<form ', '<p id="feedback" role="status">Repository saved to the list.</p><form '), 'text/html');
+        send(200, form.replace('<form ', `<p id="feedback" role="status">${message}</p><form `), 'text/html');
       } catch {
-        if (!response.destroyed) send(400, 'Could not save the repository. Check the URL and the shared list.');
+        if (!response.destroyed) send(400, 'Could not complete the request. Check the name or URL and the shared list.');
       }
     });
   server.maxConnections = 16;

@@ -6,10 +6,15 @@ const { createSchedule, nextRun } = require('../src/schedule');
 
 test('LAN page requires its access code and origin before saving a repository', async t => {
   const added = [];
-  const lan = await startLanServer(repo => added.push(repo), { host: '127.0.0.1' });
+  const owners = [];
+  const handlers = {
+    addRepo: repo => added.push(repo),
+    addOwner: value => { owners.push(value); return { owner: value, added: 2, found: 2 }; }
+  };
+  const lan = await startLanServer(handlers, { host: '127.0.0.1' });
   t.after(lan.close);
   assert.equal(new URL(lan.url).port, '50926');
-  await assert.rejects(startLanServer(() => {}, { host: '127.0.0.1' }), /LAN port 50926 is already in use/);
+  await assert.rejects(startLanServer(handlers, { host: '127.0.0.1' }), /LAN port 50926 is already in use/);
   const page = await fetch(lan.url);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Add a GitHub repository/);
@@ -23,11 +28,21 @@ test('LAN page requires its access code and origin before saving a repository', 
   assert.deepEqual(added, []);
   assert.equal((await submit(lan.code)).status, 200);
   assert.deepEqual(added, ['Owner/Repo']);
+  // The "add all from user" checkbox routes to addOwner instead.
+  const expand = await fetch(lan.url + '/repositories', {
+    method: 'POST',
+    headers: { Origin: lan.url },
+    body: new URLSearchParams({ code: lan.code, repo: 'rickevans86', all: '1' })
+  });
+  assert.equal(expand.status, 200);
+  assert.match(await expand.text(), /Added 2 new repositories from rickevans86 \(2 found\)\./);
+  assert.deepEqual(owners, ['rickevans86']);
 });
 
 test('LAN additions can be allowed without a code while keeping the origin check', async t => {
   const added = [];
-  const lan = await startLanServer(repo => added.push(repo), { host: '127.0.0.1', port: 0, allowWithoutCode: true });
+  const lan = await startLanServer({ addRepo: repo => added.push(repo), addOwner: () => ({ owner: 'x', added: 0, found: 0 }) },
+    { host: '127.0.0.1', port: 0, allowWithoutCode: true });
   t.after(lan.close);
   assert.equal(lan.code, null);
   assert.doesNotMatch(await (await fetch(lan.url)).text(), /name="code"/);

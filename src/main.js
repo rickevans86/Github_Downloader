@@ -241,9 +241,20 @@ handle('start-lan', async options => {
     const prefs = await preferences.read();
     let host = typeof opts.host === 'string' && opts.host ? opts.host : prefs.lanHost;
     if (host && !available.includes(host)) host = undefined;
-    const server = await startLanServer(async repo => {
-      const repos = await rememberRepo(repo);
-      sendToWindow('repositories-updated', repos);
+    const server = await startLanServer({
+      addRepo: async repo => {
+        const repos = await rememberRepo(repo);
+        sendToWindow('repositories-updated', repos);
+      },
+      addOwner: async value => {
+        const token = await resolveToken('', true).catch(() => '');
+        const { owner, repos: found } = await listOwnerRepos(value, token);
+        if (!found.length) throw new Error('No repositories found for that account.');
+        const prefs = await preferences.read();
+        const { repos, added } = await mergeOwnerRepos(found, prefs.repos);
+        sendToWindow('repositories-updated', repos);
+        return { owner, added, found: found.length };
+      }
     }, { host, allowWithoutCode: opts.allowWithoutCode === true });
     if (window !== ownerWindow || quitting) {
       server.close();
