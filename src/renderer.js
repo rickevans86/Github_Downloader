@@ -50,10 +50,31 @@
     $('clear-token').disabled = !prefs.savedToken;
     renderHistory();
     renderOwners();
+    renderLanAddresses(prefs.lanAddresses, prefs.lanHost);
     showLan(prefs.lan);
     $('schedule-enabled').checked = prefs.schedule.enabled;
     $('schedule-time').value = prefs.schedule.time;
     showSchedule(prefs.schedule);
+  }
+
+  function renderLanAddresses(addresses, selected) {
+    const select = $('lan-address-select');
+    select.innerHTML = '';
+    if (!addresses || !addresses.length) {
+      const option = document.createElement('option');
+      option.value = '';
+      option.textContent = 'No network address detected';
+      select.append(option);
+      select.disabled = true;
+      return;
+    }
+    for (const address of addresses) {
+      const option = document.createElement('option');
+      option.value = address;
+      option.textContent = address;
+      select.append(option);
+    }
+    if (selected && addresses.includes(selected)) select.value = selected;
   }
 
   function showLan(lan) {
@@ -61,6 +82,8 @@
     $('lan-toggle').textContent = lan ? 'Stop LAN server' : 'Start LAN server';
     $('lan-status').hidden = !lan;
     $('lan-no-code').disabled = lanRunning;
+    $('lan-address-select').disabled = lanRunning || $('lan-address-select').options.length === 0
+      || !$('lan-address-select').value;
     if (lan) $('lan-no-code').checked = lan.code === null;
     $('lan-address').textContent = lan ? lan.url : '';
     $('lan-code').textContent = lan
@@ -188,18 +211,24 @@
   $('lan-toggle').addEventListener('click', async () => {
     $('lan-toggle').disabled = true;
     $('lan-no-code').disabled = true;
+    $('lan-address-select').disabled = true;
     try {
       if (lanRunning) {
         await downloader.stopLan();
         showLan();
       } else {
-        showLan(await downloader.startLan($('lan-no-code').checked));
+        showLan(await downloader.startLan({
+          allowWithoutCode: $('lan-no-code').checked,
+          host: $('lan-address-select').value
+        }));
       }
       $('error').textContent = '';
     } catch (error) { showError(error); }
     finally {
       $('lan-toggle').disabled = false;
       $('lan-no-code').disabled = lanRunning;
+      $('lan-address-select').disabled = lanRunning || $('lan-address-select').options.length === 0
+        || !$('lan-address-select').value;
     }
   });
   $('save-schedule').addEventListener('click', async () => {

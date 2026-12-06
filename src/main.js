@@ -6,7 +6,7 @@ const { isApplicationPage } = require('./application-page');
 const { runArchive, listOwnerRepos } = require('./worker');
 const { createPreferences, uniqueRepos, uniqueOwners } = require('./preferences');
 const { createSharedSettings } = require('./shared-settings');
-const { startLanServer } = require('./lan-server');
+const { startLanServer, listAddresses } = require('./lan-server');
 const { createSchedule } = require('./schedule');
 
 const MAX_REPOSITORIES = 1000;
@@ -136,7 +136,9 @@ handle('load-preferences', async () => {
     owners: await sharedSettings.readOwners([]),
     folder: downloadFolder(prefs),
     schedule: schedule.status(),
-    lan: lan && { url: lan.url, code: lan.code }
+    lan: lan && { url: lan.url, code: lan.code },
+    lanAddresses: listAddresses(),
+    lanHost: prefs.lanHost || null
   };
 });
 handle('save-token', async token => {
@@ -224,21 +226,33 @@ handle('remove-repos', async repos => {
   const prefs = await preferences.read();
   return sharedSettings.updateRepos(prefs.repos, current => current.filter(repo => !selected.has(repo.toLowerCase())));
 });
-handle('start-lan', async allowWithoutCode => {
+handle('list-lan-addresses', async () => {
+  const prefs = await preferences.read();
+  return { addresses: listAddresses(), selected: prefs.lanHost || null };
+});
+handle('start-lan', async options => {
+  const opts = options && typeof options === 'object' ? options : { allowWithoutCode: options === true };
   if (lan) return { url: lan.url, code: lan.code };
   if (lanStarting) throw new Error('The LAN server is already starting.');
   lanStarting = true;
   const ownerWindow = window;
   try {
+    const available = listAddresses();
+    const prefs = await preferences.read();
+    let host = typeof opts.host === 'string' && opts.host ? opts.host : prefs.lanHost;
+    if (host && !available.includes(host)) host = undefined;
     const server = await startLanServer(async repo => {
       const repos = await rememberRepo(repo);
       sendToWindow('repositories-updated', repos);
-    }, { allowWithoutCode: allowWithoutCode === true });
+    }, { host, allowWithoutCode: opts.allowWithoutCode === true });
     if (window !== ownerWindow || quitting) {
       server.close();
       throw new Error('The app is closing.');
     }
     lan = server;
+    if (server.host && server.host !== prefs.lanHost) {
+      await preferences.update(current => { current.lanHost = server.host; });
+    }
     return { url: lan.url, code: lan.code };
   } finally {
     lanStarting = false;

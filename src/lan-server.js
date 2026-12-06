@@ -38,9 +38,17 @@ function privateAddress(address) {
   return /^10\.|^192\.168\.|^172\.(?:1[6-9]|2[0-9]|3[01])\./.test(address);
 }
 
+// Every usable private IPv4 address on this host, in the order the OS reports
+// them. A multi-homed host (e.g. with Hyper-V virtual switches) has several;
+// the caller picks which one to advertise.
+function listAddresses() {
+  return Object.values(networkInterfaces()).flat()
+    .filter(item => item?.family === 'IPv4' && !item.internal && privateAddress(item.address))
+    .map(item => item.address);
+}
+
 async function startLanServer(addRepo, { host, allowWithoutCode = false, port = LAN_PORT } = {}) {
-  host ??= Object.values(networkInterfaces()).flat().find(item =>
-    item?.family === 'IPv4' && !item.internal && privateAddress(item.address))?.address;
+  host ??= listAddresses()[0];
   if (!host) throw new Error('No private IPv4 network address is available.');
   const code = allowWithoutCode ? null : randomBytes(12).toString('hex');
   const expected = code === null ? null : Buffer.from(code);
@@ -107,7 +115,7 @@ async function startLanServer(addRepo, { host, allowWithoutCode = false, port = 
     throw error;
   }
   origin = `http://${host}:${server.address().port}`;
-  return { url: origin, code, close: () => { server.close(); server.closeAllConnections(); } };
+  return { url: origin, code, host, close: () => { server.close(); server.closeAllConnections(); } };
 }
 
-module.exports = { startLanServer };
+module.exports = { startLanServer, listAddresses };
