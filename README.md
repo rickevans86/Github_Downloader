@@ -2,6 +2,8 @@
 
 GitHub Downloader archives GitHub repositories into timestamped ZIPs on Windows. Repository ZIPs contain the default-branch working files and a bare Git mirror. GitHub releases and their assets are saved in separate ZIPs.
 
+
+For the separate Docker web app, see [Unraid setup](web/README.md).
 ## Install on Windows
 
 1. Open a successful **Build Windows Electron App** run in [GitHub Actions](https://github.com/rickevans86/Github_Downloader/actions/workflows/build-windows.yml). Sign in to GitHub with access to the repository.
