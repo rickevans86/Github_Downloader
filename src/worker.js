@@ -58,6 +58,17 @@ async function listOwnerRepos(owner, token, signal) {
   }
   return { owner: repos.length ? repos[0].split('/')[0] : target, repos };
 }
+// Lists every repository the token's own account has starred (/user/starred).
+// A token is required, since stars belong to an authenticated user.
+async function listStarredRepos(token, signal) {
+  if (!token) throw new Error('A GitHub token is required to import starred repositories.');
+  const repositories = await listAll('/user/starred?sort=created', token, signal);
+  const repos = [];
+  for (const entry of repositories) {
+    if (entry && typeof entry.full_name === 'string') repos.push(entry.full_name);
+  }
+  return repos;
+}
 function stamp(d) {
   const pad = (v) => String(v).padStart(2, '0');
   return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
@@ -431,4 +442,4 @@ async function runArchive(input, report, signal) {
     await fsp.rm(temp, { recursive: true, force: true }).catch(() => {});
   }
 }
-module.exports = { runArchive, parseRepo, parseOwner, listOwnerRepos, stamp, listAll, zipDirectory, saveReleases };
+module.exports = { runArchive, parseRepo, parseOwner, listOwnerRepos, listStarredRepos, stamp, listAll, zipDirectory, saveReleases };

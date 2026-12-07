@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('downloader', {
   clearToken: () => ipcRenderer.invoke('clear-token'),
   addRepo: repo => ipcRenderer.invoke('add-repo', repo),
   addOwnerRepos: payload => ipcRenderer.invoke('add-owner-repos', payload),
+  addStarredRepos: payload => ipcRenderer.invoke('add-starred-repos', payload),
   clearOwners: () => ipcRenderer.invoke('clear-owners'),
   removeRepos: repos => ipcRenderer.invoke('remove-repos', repos),
   archiveMany: options => ipcRenderer.invoke('archive-many', options),

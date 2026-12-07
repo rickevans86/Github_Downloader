@@ -103,6 +103,7 @@
     $('latest-release-only').disabled = value;
     $('add-repo').disabled = value || addingRepo;
     $('add-owner').disabled = value || addingRepo;
+    $('add-starred').disabled = value || addingRepo;
     $('browse').disabled = value;
     $('reset-folder').disabled = value;
     $('remove-selected').disabled = value;
@@ -114,6 +115,7 @@
     $('start').disabled = false;
     $('add-repo').disabled = false;
     $('add-owner').disabled = false;
+    $('add-starred').disabled = false;
   });
   $('add-repo').addEventListener('click', async () => {
     if (busy || addingRepo) return;
@@ -179,6 +181,34 @@
       $('start').disabled = busy;
       $('add-repo').disabled = busy;
       $('add-owner').disabled = busy;
+    }
+  });
+  $('add-starred').addEventListener('click', async () => {
+    if (busy || addingRepo) return;
+    addingRepo = true;
+    $('start').disabled = true;
+    $('add-repo').disabled = true;
+    $('add-owner').disabled = true;
+    $('add-starred').disabled = true;
+    $('error').textContent = '';
+    if (!busy) $('detail').textContent = 'Fetching starred repositories…';
+    try {
+      const result = await downloader.addStarredRepos({
+        token: $('token').value, useSavedToken: $('use-saved').checked
+      });
+      history = result.repos;
+      renderHistory();
+      if (!busy) {
+        $('detail').textContent = `Added ${result.added} new starred repository(ies) (${result.found} found).`;
+      }
+    } catch (error) {
+      showError(error);
+    } finally {
+      addingRepo = false;
+      $('start').disabled = busy;
+      $('add-repo').disabled = busy;
+      $('add-owner').disabled = busy;
+      $('add-starred').disabled = busy;
     }
   });
   $('clear-owners').addEventListener('click', async () => {

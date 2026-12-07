@@ -53,3 +53,18 @@ test('falls back to the public user endpoint when the token is for a different a
   assert.deepEqual(result.repos, ['octocat/Hello-World']);
   assert.ok(routes.includes('/users/octocat/repos'));
 });
+
+test('listStarredRepos returns the token account\'s starred repositories', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.pathname === '/user/starred') {
+      return Response.json([
+        { full_name: 'torvalds/linux' },
+        { full_name: 'rust-lang/rust' }
+      ]);
+    }
+    throw new Error(`unexpected route ${url.pathname}`);
+  });
+  const { listStarredRepos } = require('../src/worker');
+  assert.deepEqual(await listStarredRepos('tok'), ['torvalds/linux', 'rust-lang/rust']);
+  await assert.rejects(listStarredRepos(''), /token is required/);
+});

@@ -3,7 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, safeStorage } = require('ele
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { isApplicationPage } = require('./application-page');
-const { runArchive, listOwnerRepos } = require('./worker');
+const { runArchive, listOwnerRepos, listStarredRepos } = require('./worker');
 const { createPreferences, uniqueRepos, uniqueOwners } = require('./preferences');
 const { createSharedSettings } = require('./shared-settings');
 const { startLanServer, listAddresses } = require('./lan-server');
@@ -217,8 +217,23 @@ async function addOwnerRepos(input) {
   return { repos, owners, owner, found: found.length, added };
 }
 
+async function addStarredRepos(input) {
+  if (typeof input?.token !== 'string' || !/^[!-~]{0,4096}$/.test(input.token.trim())) {
+    throw new Error('Invalid GitHub token format.');
+  }
+  const token = await resolveToken(input.token, input.useSavedToken === true);
+  if (!token) throw new Error('A GitHub token is required to import starred repositories.');
+  const controller = new AbortController();
+  const found = await listStarredRepos(token, controller.signal);
+  if (!found.length) throw new Error('No starred repositories found for that token.');
+  const prefs = await preferences.read();
+  const { repos, added } = await mergeOwnerRepos(found, prefs.repos);
+  return { repos, found: found.length, added };
+}
+
 handle('add-repo', rememberRepo);
 handle('add-owner-repos', addOwnerRepos);
+handle('add-starred-repos', addStarredRepos);
 handle('clear-owners', () => sharedSettings.updateOwners([], () => []));
 handle('remove-repos', async repos => {
   if (!Array.isArray(repos)) throw new Error('Invalid selection.');
