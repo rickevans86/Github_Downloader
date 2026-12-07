@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('downloader', {
   addRepo: repo => ipcRenderer.invoke('add-repo', repo),
   addOwnerRepos: payload => ipcRenderer.invoke('add-owner-repos', payload),
   addStarredRepos: payload => ipcRenderer.invoke('add-starred-repos', payload),
+  setStarredSync: enabled => ipcRenderer.invoke('set-starred-sync', enabled),
   clearOwners: () => ipcRenderer.invoke('clear-owners'),
   removeRepos: repos => ipcRenderer.invoke('remove-repos', repos),
   archiveMany: options => ipcRenderer.invoke('archive-many', options),

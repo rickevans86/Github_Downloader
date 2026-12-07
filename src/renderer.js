@@ -44,6 +44,7 @@
     const prefs = await downloader.loadPreferences();
     history = prefs.repos;
     owners = prefs.owners || [];
+    $('sync-starred').checked = prefs.syncStarred === true;
     $('folder').value = prefs.folder;
     $('use-saved').checked = prefs.savedToken;
     $('use-saved').disabled = !prefs.savedToken;
@@ -220,6 +221,19 @@
     } catch (error) {
       showError(error);
       renderOwners();
+    }
+  });
+  $('sync-starred').addEventListener('change', async () => {
+    const wanted = $('sync-starred').checked;
+    $('sync-starred').disabled = true;
+    try {
+      $('sync-starred').checked = await downloader.setStarredSync(wanted);
+      $('error').textContent = '';
+    } catch (error) {
+      $('sync-starred').checked = !wanted;
+      showError(error);
+    } finally {
+      $('sync-starred').disabled = false;
     }
   });
   $('browse').addEventListener('click', async () => {

@@ -134,6 +134,7 @@ handle('load-preferences', async () => {
     savedToken: await sharedSettings.hasToken() || Boolean(prefs.encryptedToken),
     repos: await sharedSettings.readRepos(prefs.repos),
     owners: await sharedSettings.readOwners([]),
+    syncStarred: await sharedSettings.readStarredSync(),
     folder: downloadFolder(prefs),
     schedule: schedule.status(),
     lan: lan && { url: lan.url, code: lan.code },
@@ -234,6 +235,7 @@ async function addStarredRepos(input) {
 handle('add-repo', rememberRepo);
 handle('add-owner-repos', addOwnerRepos);
 handle('add-starred-repos', addStarredRepos);
+handle('set-starred-sync', enabled => sharedSettings.setStarredSync(enabled === true));
 handle('clear-owners', () => sharedSettings.updateOwners([], () => []));
 handle('remove-repos', async repos => {
   if (!Array.isArray(repos)) throw new Error('Invalid selection.');
@@ -269,6 +271,16 @@ handle('start-lan', async options => {
         const { repos, added } = await mergeOwnerRepos(found, prefs.repos);
         sendToWindow('repositories-updated', repos);
         return { owner, added, found: found.length };
+      },
+      addStarred: async () => {
+        const token = await resolveToken('', true).catch(() => '');
+        if (!token) throw new Error('No saved token, so starred repositories cannot be imported.');
+        const found = await listStarredRepos(token);
+        if (!found.length) throw new Error('No starred repositories found for the saved token.');
+        const prefs = await preferences.read();
+        const { repos, added } = await mergeOwnerRepos(found, prefs.repos);
+        sendToWindow('repositories-updated', repos);
+        return { added, found: found.length };
       }
     }, { host, allowWithoutCode: opts.allowWithoutCode === true });
     if (window !== ownerWindow || quitting) {
@@ -303,7 +315,8 @@ handle('save-schedule', async value => {
 // listed is skipped so the backup still runs.
 async function syncTrackedOwners(prefs) {
   const owners = await sharedSettings.readOwners([]).catch(() => []);
-  if (!owners.length) return;
+  const syncStarred = await sharedSettings.readStarredSync().catch(() => false);
+  if (!owners.length && !syncStarred) return;
   const token = await resolveToken('', true).catch(() => '');
   let changed = false;
   for (const owner of owners) {
@@ -315,6 +328,18 @@ async function syncTrackedOwners(prefs) {
       if (added > 0) changed = true;
     } catch {
       // Skip an account that cannot be listed right now.
+    }
+  }
+  if (syncStarred && token) {
+    if (!window || quitting) return;
+    try {
+      const found = await listStarredRepos(token);
+      if (found.length) {
+        const { added } = await mergeOwnerRepos(found, prefs.repos);
+        if (added > 0) changed = true;
+      }
+    } catch {
+      // Skip starred sync if it cannot be listed right now.
     }
   }
   if (changed) sendToWindow('repositories-updated', await sharedSettings.readRepos(prefs.repos));

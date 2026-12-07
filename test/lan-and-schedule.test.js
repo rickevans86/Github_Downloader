@@ -7,9 +7,11 @@ const { createSchedule, nextRun } = require('../src/schedule');
 test('LAN page requires its access code and origin before saving a repository', async t => {
   const added = [];
   const owners = [];
+  let starredCalls = 0;
   const handlers = {
     addRepo: repo => added.push(repo),
-    addOwner: value => { owners.push(value); return { owner: value, added: 2, found: 2 }; }
+    addOwner: value => { owners.push(value); return { owner: value, added: 2, found: 2 }; },
+    addStarred: () => { starredCalls++; return { added: 4, found: 7 }; }
   };
   const lan = await startLanServer(handlers, { host: '127.0.0.1' });
   t.after(lan.close);
@@ -37,6 +39,15 @@ test('LAN page requires its access code and origin before saving a repository', 
   assert.equal(expand.status, 200);
   assert.match(await expand.text(), /Added 2 new repositories from rickevans86 \(2 found\)\./);
   assert.deepEqual(owners, ['rickevans86']);
+  // The starred form needs no repo value and routes to addStarred.
+  const stars = await fetch(lan.url + '/repositories', {
+    method: 'POST',
+    headers: { Origin: lan.url },
+    body: new URLSearchParams({ code: lan.code, starred: '1' })
+  });
+  assert.equal(stars.status, 200);
+  assert.match(await stars.text(), /Added 4 new starred repositories \(7 found\)\./);
+  assert.equal(starredCalls, 1);
 });
 
 test('LAN additions can be allowed without a code while keeping the origin check', async t => {

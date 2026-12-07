@@ -22,6 +22,7 @@ async function replaceFile(file, value) {
 function createSharedSettings(directory) {
   const repoFile = path.join(directory, 'repositories.json');
   const ownerFile = path.join(directory, 'owners.json');
+  const starredSyncFile = path.join(directory, 'sync-starred.json');
   const tokenFile = path.join(directory, 'github-token.txt');
 
   async function readRepos(fallback) {
@@ -63,9 +64,22 @@ function createSharedSettings(directory) {
     }
   }
 
+  async function readStarredSync() {
+    try {
+      return JSON.parse(await fs.readFile(starredSyncFile, 'utf8')) === true;
+    } catch {
+      return false;
+    }
+  }
+
   return {
     readRepos,
     readOwners,
+    readStarredSync,
+    async setStarredSync(enabled) {
+      await replaceFile(starredSyncFile, JSON.stringify(Boolean(enabled)) + '\n');
+      return Boolean(enabled);
+    },
     updateRepos(fallback, change) {
       return withLock(repoFile, 'repository list', async () => {
         const repos = change(await readRepos(fallback));

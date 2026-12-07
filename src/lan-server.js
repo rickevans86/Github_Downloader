@@ -6,8 +6,10 @@ const { once } = require('node:events');
 
 const LAN_PORT = 50926;
 
-const accessCodeField = `<label for="code">Access code</label>
-<input id="code" name="code" type="password" autocomplete="off" maxlength="24" required>`;
+function accessCodeField(suffix = '') {
+  return `<label for="code${suffix}">Access code</label>
+<input id="code${suffix}" name="code" type="password" autocomplete="off" maxlength="24" required>`;
+}
 
 function repositoryForm(requireCode) {
   return `<!doctype html><html lang="en"><meta charset="utf-8">
@@ -28,14 +30,22 @@ button{margin-top:1rem;background:#93c5fd;color:#101827;font-weight:600}
 .check{display:flex;align-items:flex-start;gap:.5rem;margin:1rem 0 0;font-size:.95rem}
 .check input{width:auto;min-height:0;margin:.15rem 0 0;flex:none}
 .check span{line-height:1.3}
+hr{border:none;border-top:1px solid #334155;margin:2rem 0}
+.sub{color:#94a3b8;font-size:.95rem;margin:0 0 .5rem}
 </style>
 <main><h1>Add a GitHub repository</h1>
 <form method="post" action="/repositories">
 <label for="repo">GitHub repository URL or account</label>
 <input id="repo" name="repo" inputmode="url" maxlength="512" autocapitalize="none" spellcheck="false" required>
 <label class="check"><input type="checkbox" name="all" value="1"><span>Add every repository owned by this account (a username or organisation). Forks included; private repositories need a saved token.</span></label>
-${requireCode ? accessCodeField : ''}
-<button>Add to list</button></form></main></html>`;
+${requireCode ? accessCodeField() : ''}
+<button>Add to list</button></form>
+<hr>
+<form method="post" action="/repositories">
+<input type="hidden" name="starred" value="1">
+<p class="sub">Or import every repository the saved token has starred:</p>
+${requireCode ? accessCodeField('2') : ''}
+<button>Add starred repos</button></form></main></html>`;
 }
 
 function escapeHtml(value) {
@@ -56,7 +66,7 @@ function listAddresses() {
     .map(item => item.address);
 }
 
-async function startLanServer({ addRepo, addOwner }, { host, allowWithoutCode = false, port = LAN_PORT } = {}) {
+async function startLanServer({ addRepo, addOwner, addStarred }, { host, allowWithoutCode = false, port = LAN_PORT } = {}) {
   host ??= listAddresses()[0];
   if (!host) throw new Error('No private IPv4 network address is available.');
   const code = allowWithoutCode ? null : randomBytes(12).toString('hex');
@@ -98,14 +108,19 @@ async function startLanServer({ addRepo, addOwner }, { host, allowWithoutCode = 
             return send(403, 'Invalid access code. Go back and enter the code shown in GitHub Downloader.');
           }
         }
-        const repo = data.get('repo');
-        if (!repo || repo.length > 512) return send(400, 'Enter a GitHub repository URL or account.');
+        const starred = data.get('starred') === '1';
         const everything = data.get('all') === '1';
+        const repo = data.get('repo');
+        if (!starred && (!repo || repo.length > 512)) return send(400, 'Enter a GitHub repository URL or account.');
         if (pending) return send(409, 'Another request is being saved. Try again shortly.');
         pending = true;
         let message;
         try {
-          if (everything) {
+          if (starred) {
+            const result = await addStarred();
+            message = `Added ${result.added} new starred repositor${result.added === 1 ? 'y' : 'ies'} `
+              + `(${result.found} found).`;
+          } else if (everything) {
             const result = await addOwner(repo);
             message = `Added ${result.added} new repositor${result.added === 1 ? 'y' : 'ies'} from `
               + `${escapeHtml(result.owner)} (${result.found} found).`;
