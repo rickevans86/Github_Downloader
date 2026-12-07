@@ -1,0 +1,15 @@
+services:
+  github-downloader:
+    build: .
+    image: github-downloader-web:local
+    user: "${PUID:-99}:${PGID:-100}"
+    init: true
+    restart: unless-stopped
+    ports:
+      - "50926:50926"
+    environment:
+      TZ: "${TZ:-Australia/Melbourne}"
+      WEB_PASSWORD: "${WEB_PASSWORD:?Set WEB_PASSWORD in .env}"
+    volumes:
+      - "${CONFIG_PATH:-/mnt/user/appdata/github-downloader}:/config"
+      - "${BACKUP_PATH:-/mnt/user/GitHubBackups}:/backups"

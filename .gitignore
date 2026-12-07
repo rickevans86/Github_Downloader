@@ -8,3 +8,5 @@ repositories.json
 repositories.json.lock/
 .settings-*/
 /vendor/
+
+/.env

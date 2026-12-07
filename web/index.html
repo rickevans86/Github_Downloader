@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub Downloader</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <h1>GitHub Downloader</h1>
+  <section aria-labelledby="repo-heading">
+    <h2 id="repo-heading">Repositories</h2>
+    <form id="add">
+      <label for="repo">GitHub repository URL or owner/repo</label>
+      <div class="actions"><input id="repo" required maxlength="512" autocomplete="off"
+        autocapitalize="none" spellcheck="false"><button>Add repository</button></div>
+    </form>
+    <form id="import-owner">
+      <label for="owner">GitHub account or organization</label>
+      <div class="actions"><input id="owner" required maxlength="512" autocomplete="off"
+        autocapitalize="none" spellcheck="false"><button>Import repositories</button>
+        <button id="import-starred" type="button">Import starred</button></div>
+    </form>
+    <ul id="repos"></ul>
+    <div class="actions">
+      <button id="select-all" type="button">Select all</button>
+      <button id="select-none" type="button">Clear selection</button>
+    </div>
+  </section>
+  <section aria-labelledby="backup-heading">
+    <h2 id="backup-heading">Backup</h2>
+    <label><input type="checkbox" id="latest" checked> Download only the latest release</label>
+    <div class="actions">
+      <button id="backup-selected" type="button" class="primary">Back up selected</button>
+      <button id="backup-all" type="button">Back up all</button>
+      <button id="cancel" type="button" hidden>Cancel backup</button>
+    </div>
+    <p id="status" role="status">Connecting…</p>
+    <ul id="results"></ul>
+  </section>
+  <section aria-labelledby="schedule-heading">
+    <h2 id="schedule-heading">Daily backup</h2>
+    <form id="schedule">
+      <label><input type="checkbox" id="enabled"> Back up all saved repositories daily</label>
+      <label for="time">Time on the Unraid server</label>
+      <div class="actions"><input id="time" type="time" value="02:00" required><button>Save schedule</button></div>
+    </form>
+    <p id="next"></p>
+  </section>
+  <p id="error" role="alert"></p>
+</main>
+</body>
+</html>
